@@ -25,6 +25,11 @@
       "io"
     ]
   },
+  "bytcraftvm": {
+    "0.1.0": [
+      "io"
+    ]
+  },
   "can.basilisk": {
     "0.1.0": [
       "dialect",

@@ -5004,6 +5004,12 @@
       "reason": "Lines 1025 and 1027: the word rеsult with a Cyrillic U+0435 is in a comment and a test description of red-team exploit 23, which checks that upstream's verifier rejects homoglyphs; the code itself writes the character as the escape \\u0435 (line 1030). Python test tooling, not built or run by Bazel."
     },
     {
+      "module": "bytcraftvm",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "Only the program src/main.rt, which reads one request from standard input (file descriptor 0) with std::io::read. The library target leaves that file out. Disclosed in catalog caveats."
+    },
+    {
       "module": "roarproof",
       "version": "0.1.0",
       "finding": "build-dep-external:gazelle",
