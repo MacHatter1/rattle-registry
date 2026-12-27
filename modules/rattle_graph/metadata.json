@@ -1,9 +1,15 @@
 {
     "homepage": "https://github.com/0xR3da/rattle-graph/tree/main/native",
-    "maintainers": [],
+    "maintainers": [
+        {
+            "github": "0xR3da",
+            "github_user_id": 72300368
+        }
+    ],
     "repository": [],
     "yanked_versions": {},
     "versions": [
-        "0.0.0-20261222"
+        "0.0.0-20261222",
+        "0.1.0"
     ]
 }

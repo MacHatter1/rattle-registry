@@ -1315,23 +1315,26 @@
       "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_toposort//:toposort. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. Worst case O(n * (n + edges)); which of several valid orders is returned is not fixed by a contract."
     },
     "rattle_graph": {
-      "description": "The first proved piece of a planned graph library: the out-degree of a vertex in a compressed sparse row (CSR) graph, from its offsets, with a contract that says exactly when a row exists and what its degree is.",
+      "description": "Compressed sparse row (CSR) graphs, checked when they are built, with row access and breadth-first search that is proved to give the shortest distances in edges (0.1.0), and the out-degree of a vertex from its offsets.",
       "tags": [
         "graph",
         "algorithms"
       ],
       "licence": "MIT",
       "repo": "0xR3da/rattle-graph",
-      "tests": "17 #[test] functions; contracts proved on every build",
+      "tests": "19 #[test] functions in 0.1.0; contracts proved on every build",
       "deps": [
         "core"
       ],
       "mirror": true,
-      "mirror_pin": "acd577cc65485dd3e147bf0ba997b043053de6f6 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)",
+      "mirror_pin": {
+        "0.0.0-20261222": "acd577cc65485dd3e147bf0ba997b043053de6f6 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)"
+      },
       "mirror_patch": {
         "0.0.0-20261222": "A standalone repack of upstream's native/ folder, which holds the module's MODULE.bazel. MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it; upstream's repository-root LICENSE (MIT) is added, byte-for-byte, since native/ has none; and MIRROR.patch is added. Every other file is upstream's native/, unchanged."
       },
-      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). This archive is upstream's native/ folder only, plus the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. Early-stage by its author's own account: the library @rattle_graph//:csr has two functions, degree and row_degree, both #[total]; the crate declares no crate-level mark. row_degree does not check that a graph is valid. Plain Rattle, depends only on Rattle's core, no IO. native/check.sh is upstream's developer script, which the Bazel build never runs."
+      "caveats": "Depend on @rattle_graph//:csr; the crate is called csr. 0.1.0 is the author's own release. 0.0.0-20261222 is a mirror: a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), whose MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Both archives hold upstream's native/ folder and the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. 0.0.0-20261222 has only degree and row_degree. 0.1.0 adds build_csr, which returns a graph only if its offsets and targets are valid, csr_row_degree, csr_row_targets, bfs_into and bfs_bounded. Early version, for graphs without edge weights only: no weighted shortest paths, no check for repeated edges or self-loops, no topological sort. bfs_into writes into three buffers of the caller, each as long as the number of vertices; bfs_bounded needs none, but returns None above 64 vertices. The search goes through all vertices once for each level, so a long chain takes time in the square of its length. Which of several shortest paths the parents show is not specified. Every function is #[total]; the crate declares no crate-level mark. row_degree does not check that a graph is valid. degree, csr_row_degree, csr_row_targets, bfs_into and the two steps of the search state conditions that the code does not check: proofs enforce them, so a caller built without proofs has to keep them. Plain Rattle, depends only on Rattle's core, no IO. check.sh is upstream's developer script, which the Bazel build never runs.",
+      "author_approval": "https://github.com/0xR3da/rattle-graph/issues/1#issuecomment-8077155970"
     },
     "rattle_bytes": {
       "description": "Krait: reads unsigned integers in either byte order, borrows payloads and skips fields from a byte slice through a plain usize cursor that a failed read leaves where it was. No allocation, no unsafe, no copying.",
@@ -2093,23 +2096,26 @@
       "caveats": "Research software by its author's own account: Rattle is a research preview for x86-64 Linux, and the README says not to use it in production. The library @roarproof//:roarproof is plain Rattle and does no IO, but its crate root declares no proof mark (neither #![total] nor #![never_panics]): its contracts prove what each function returns, and by the README only new, len, is_empty and contains are also proved to finish. unsafe in the library: src/serial.rt's block writers use unchecked SIMD slice loads and stores inside functions with contracts, and src/kernels.rt has an AVX-512 asm fn (and_count_v4) that runs only in the manual roarproof.avx512 target; //:roarproof runs its Rattle reference instead. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 (both at Rattle's own versions) and keeps a local_path_override for rattle that Bazel ignores in a dependency; rules_rust, rules_go, gazelle, their toolchains, CRoaring and the benchmark data sets are dev dependencies, which a consumer never resolves or fetches. Build @roarproof//:roarproof rather than @roarproof//...: from a consumer the benchmark packages under experiments/bench fail to load, because their dev-only rules are not visible to a dependency. The archive also carries upstream's benchmark and profiling programs under experiments/ (Rust-dialect Rattle binaries and a rules_rust harness that read files and argv, C and Go harnesses), roaring-rs 0.12.0 vendored under experiments/roaring-rs with its own MIT and Apache-2.0 licence files, example programs that print to stdout, and infra/ scripts for the author's AWS dev box; none is part of the library target."
     },
     "rattle_linalg": {
-      "description": "The first proved kernel of a planned linear-algebra library: an exact 2 by 2 u8 matrix-vector product widened to u32 (widening_mul, dot, matvec), each proved to return the exact integer result against an AnTT specification.",
+      "description": "Exact products of u8 numbers in u32: the dot product of two slices with up to 66,051 entries (0.1.0) and a 2 by 2 matrix-vector product, each proved to return the exact integer result against an AnTT specification.",
       "tags": [
         "math",
         "linear-algebra"
       ],
       "licence": "MIT",
       "repo": "0xR3da/rattle-linalg",
-      "tests": "6 #[test] functions; contracts proved on every build",
+      "tests": "12 #[test] functions in 0.1.0; contracts proved on every build",
       "deps": [
         "core"
       ],
       "mirror": true,
-      "mirror_pin": "c109fdf972a0ebe0772e8427069ee416849c08c1 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)",
+      "mirror_pin": {
+        "0.0.0-20261222": "c109fdf972a0ebe0772e8427069ee416849c08c1 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)"
+      },
       "mirror_patch": {
         "0.0.0-20261222": "A standalone repack of upstream's native/ folder, which holds the module's MODULE.bazel. MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it; upstream's repository-root LICENSE (MIT) is added, byte-for-byte, since native/ has none; and MIRROR.patch is added. Every other file is upstream's native/, unchanged."
       },
-      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). This archive is upstream's native/ folder only, plus the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. Early-stage by its author's own account: the library @rattle_linalg//dense:dense has three functions for one fixed size (2 by 2, u8), each #[total]; the crate declares no crate-level mark, and there is no floating-point code. Plain Rattle, depends only on Rattle's core, no IO. native/check.sh is upstream's developer script, which the Bazel build never runs."
+      "caveats": "Depend on @rattle_linalg//dense:dense; the crate is called dense. 0.1.0 is the author's own release. 0.0.0-20261222 is a mirror: a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), whose MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Both archives hold upstream's native/ folder and the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. 0.0.0-20261222 has only widening_mul, dot and matvec, for the fixed size 2 by 2. 0.1.0 adds dot_slice and dot_bounded for slices. Early version: no matrix-vector product of other sizes, and no floating-point code. dot_slice returns None for slices of different lengths or with more than 66,051 entries, above which the sum may not fit in u32. dot_bounded states the same two conditions and does not check them: proofs enforce them, so a caller built without proofs has to keep them. Every function is #[total]; the crate declares no crate-level mark. Plain Rattle, depends only on Rattle's core, no IO. check.sh is upstream's developer script, which the Bazel build never runs.",
+      "author_approval": "https://github.com/0xR3da/rattle-graph/issues/1#issuecomment-8077155970"
     },
     "rattle_words": {
       "description": "Text into search terms, for text about code: identifiers with their parts (rattle_journal, camelCase, v0.3.0), light English stemming, common words marked, trigram likeness and a rough token count. Every term comes with the bytes it was written at.",

@@ -2496,6 +2496,12 @@
       "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's repository-root MIT LICENSE, checked byte-for-byte identical to LICENSE at acd577c; native/, the folder this archive repacks, has none."
     },
     {
+      "module": "rattle_graph",
+      "version": "0.1.0",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "The author's archive is the native/ folder of the tag v0.1.0 with the repository-root MIT LICENSE added, checked byte-for-byte identical to LICENSE at that tag; native/ itself has none."
+    },
+    {
       "module": "rattle_bytes",
       "version": "0.1.0",
       "finding": "build-local-path:examples/consumer/MODULE.bazel",
@@ -5146,6 +5152,12 @@
       "version": "0.0.0-20261222",
       "finding": "provenance-extra:LICENSE",
       "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's repository-root MIT LICENSE, checked byte-for-byte identical to LICENSE at c109fdf; native/, the folder this archive repacks, has none."
+    },
+    {
+      "module": "rattle_linalg",
+      "version": "0.1.0",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "The author's archive is the native/ folder of the tag v0.1.0 with the repository-root MIT LICENSE added, checked byte-for-byte identical to LICENSE at that tag; native/ itself has none."
     },
     {
       "module": "roarproof",
