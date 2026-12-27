@@ -306,7 +306,7 @@
       "caveats": "Totality and panic-freedom are proved; matching argparse is tested, not proved. No mutually exclusive or argument groups, parents, fromfile, subparser aliases, REMAINDER or custom types. textwrap's \\w is approximate outside ASCII."
     },
     "rattle_process": {
-      "description": "Starting programs from plain Rattle: posix_spawn with argv, env and working directory, pipes for stdin/stdout/stderr, new sessions and process groups, signals to a child or its whole group, and waiting with deadlines. PATH search and error choice match CPython's subprocess; output capture keeps a bounded head or tail.",
+      "description": "Starting programs from plain Rattle: posix_spawn with argv, env and working directory, pipes for stdin/stdout/stderr, new sessions and process groups, signals to a child or its whole group, waiting with deadlines, and from 0.2.0 feeding a child's input while its output is read. PATH search and error choice match CPython's subprocess; output capture keeps a bounded head or tail.",
       "tags": [
         "process",
         "system"
@@ -314,12 +314,12 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-process",
-      "tests": "84,981 differential cases vs CPython (os.get_exec_path, os.W*, subprocess env and returncode) and 11 live scenarios beside subprocess.Popen",
+      "tests": "84,981 differential cases vs CPython (os.get_exec_path, os.W*, subprocess env and returncode) and 18 live scenarios, 16 of them also run through subprocess.Popen (0.1.0: 11 scenarios)",
       "deps": [
         "std",
         "libc"
       ],
-      "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+      "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno. From 0.2.0, communicate_with_input writes one slice and closes the child's input, and write_input leaves it open for the next chunk; after a timeout, call again with the rest and the same buffers. Plain communicate doesn't write the input. Four contracts of the core promise more in 0.2.0: path::quiet_miss, path::search_error, signal::is_valid and timing::poll_ms."
     },
     "coilproto": {
       "description": "Protocol Buffers wire format in plain Rattle (#![total]): read and write messages as numbered fields (varint, fixed32/64, length-delimited), packed lists and zigzag sint, with proved contracts that it accepts every valid message, refuses every other, reads back what it wrote and writes the fewest bytes. No .proto files or generated structs.",
