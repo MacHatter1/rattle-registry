@@ -3054,10 +3054,12 @@ pub fn unallowed(keys: &Vec<String>, allow: &Vec<String>) -> Vec<String>
 }
 
 /// The verdict. PASS exactly when no finding is left once the allowlist has
-/// been applied: the contract says a PASS implies that the list of
-/// unallowlisted findings, as `specs.unallowed` defines it, is empty.
+/// been applied: the contract says that a PASS implies that the list of
+/// unallowlisted findings, as `specs.unallowed` defines it, is empty, and
+/// that an empty list implies a PASS.
 pub fn verdict(keys: &Vec<String>, allow: &Vec<String>) -> bool
     ensures empty { result ≡ true → specs.unallowed keys.now allow.now ≡ [] }
+    ensures passes { specs.unallowed keys.now allow.now ≡ [] → result ≡ true }
     ensures covered { result ≡ true → specs.AllAllowed keys.now allow.now }
 {
     unallowed(keys, allow).len() == 0
