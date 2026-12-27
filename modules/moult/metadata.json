@@ -2,7 +2,9 @@
     "homepage": "https://github.com/papaonlegs/moult",
     "maintainers": [],
     "repository": [],
-    "yanked_versions": {},
+    "yanked_versions": {
+        "0.1.2": "Has a critical fault and serious ones that 0.1.3 fixes. Use 0.1.3; see its release notes."
+    },
     "versions": [
         "0.1.2",
         "0.1.3"
