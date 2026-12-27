@@ -5278,6 +5278,30 @@
       "version": "0.1.2",
       "finding": "minified:mcp/src/lib.rt",
       "reason": "Line 18 (1,664 bytes) is one raw string constant, REMEMBER: the JSON Schema of the moult_remember tool, with its fifteen property descriptions in English. Read: plain JSON text that the server sends to an MCP client, nothing encoded."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.3",
+      "finding": "cap-env",
+      "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.3",
+      "finding": "cap-fs",
+      "reason": "A store on disk: //store and //cli create, lock, read, write, rename and remove files in the store's folder (named by MOULT_DIR or --dir; there is no default), in a folder the user names for import, export, backup and restore, and in a temporary folder for selftest. They read /dev/urandom (a store's salt, and the code that is shown at the terminal), open /dev/tty to print the code that makes a note the user's, and look at /proc/PID to say whether the last writer still runs. New since 0.1.2: the program's own process number is part of the name of the folder where a restore puts its copy together, and a restore writes it into the store's lock file, for the message to whoever waits. No network, and no other program is started."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.3",
+      "finding": "cap-io",
+      "reason": "//mcp:moult_mcp serves MCP on stdin and stdout through rattle_mcp; //cli:moult reads hook input on stdin and prints to stdout and stderr. //core:moult_core is #![total] and does no IO. Disclosed in caveats."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.3",
+      "finding": "minified:mcp/src/lib.rt",
+      "reason": "Line 18 (1,713 bytes) is one raw string constant, REMEMBER: the JSON Schema of the moult_remember tool, with its fifteen property descriptions in English. Read: plain JSON text that the server sends to an MCP client, nothing encoded. New since 0.1.2: a longer description of `covers`."
     }
   ]
 }
