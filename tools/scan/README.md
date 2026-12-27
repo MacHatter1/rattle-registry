@@ -48,7 +48,7 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
 
 | Function | Contract |
 |---|---|
-| `verdict` | PASS (`true`) implies `specs.unallowed keys allow ≡ []`, and implies `specs.AllAllowed keys allow`: **every finding is allowlisted**. The second follows from the first by the lemma `all-allowed` in `proofs/VerdictLaws.antt`. The shell uses this function for each finding's line and for the overall result, and fails if the two disagree. |
+| `verdict` | PASS (`true`) **iff** `specs.unallowed keys allow ≡ []`. PASS also implies `specs.AllAllowed keys allow`: **every finding is allowlisted**, which follows by the lemma `all-allowed` in `proofs/VerdictLaws.antt`. The shell uses this function for each finding's line and for the overall result, and fails if the two disagree. |
 | `unallowed` | Returns exactly `specs.unallowed keys allow`, the findings no entry covers, in order. |
 | `allowed` | Returns exactly `specs.member key allow`. |
 | `new_caps` | The capability-diff rule: for each capability, the result has it **iff** the current version has it and the previous one did not. Each such capability becomes a `new-cap-*` finding. |
