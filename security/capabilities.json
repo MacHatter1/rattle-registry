@@ -644,6 +644,13 @@
       "env",
       "os",
       "io"
+    ],
+    "0.2.0": [
+      "unsafe",
+      "process",
+      "env",
+      "os",
+      "io"
     ]
   },
   "rattle_quant": {
