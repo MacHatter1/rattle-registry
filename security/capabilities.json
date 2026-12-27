@@ -466,6 +466,11 @@
       "dialect",
       "fs",
       "env"
+    ],
+    "0.1.3": [
+      "dialect",
+      "fs",
+      "env"
     ]
   },
   "rattle_machine_learning": {

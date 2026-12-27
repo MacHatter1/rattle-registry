@@ -456,6 +456,30 @@
       "reason": "decompress/src/main.rt reads the block file and writes the output file that its command line names, and reuse/src/main.rt (tests and timing) reads files that its command line names. Not in the library. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_lz4_block",
+      "version": "0.1.3",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path vendor/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no registry release, so upstream needs it to build its own checkout."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.3",
+      "finding": "cap-dialect",
+      "reason": "Only the two programs decompress/src/main.rt and reuse/src/main.rt, and the test crate ci/src/lib.rt (testonly); the library, src/lib.rt, is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.3",
+      "finding": "cap-env",
+      "reason": "The programs decompress/src/main.rt and reuse/src/main.rt read their command line with std::env::args. Not in the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.3",
+      "finding": "cap-fs",
+      "reason": "decompress/src/main.rt reads the block file and writes the output file that its command line names, and reuse/src/main.rt (tests and timing) reads files that its command line names. Not in the library. Disclosed in catalog caveats."
+    },
+    {
       "module": "rattle_sha2",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",
