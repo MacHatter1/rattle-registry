@@ -2623,6 +2623,39 @@
       ],
       "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
       "caveats": "Depend on @rattle_framework_websocket//:websocket; the crate is called websocket. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. Server side only, without TLS. 64 KiB for a message and 50 frames a second, 100 at once, unless you change them. A connection on which nothing arrives for 60 seconds is closed unless you change websocket_idle. A handshake that names another site as its Origin is refused; one without Origin passes. Compression is off unless you call compress: leave it off where a message holds both secrets and a stranger's text."
+    },
+    "rattle_compression": {
+      "description": "GZIP, zlib, raw DEFLATE, Snappy, LZ4 and Zstandard in both directions, with limits on what they unpack, CRC32, CRC32C and Adler-32, and page data from Parquet columns.",
+      "tags": [
+        "compression",
+        "gzip",
+        "zstd",
+        "lz4"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-compression",
+      "tests": "test programs in tests/, built without proofs; tests/interop.py compares with the lz4 and zstd tools and Python",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Proved: what you encode decodes to the same bytes, and the readers do what the author's specification of each format says, so damaged input gives None and no panic. One exception to the first: snappy::encode returns no bytes for 4 GiB or more; snappy_frames has no such limit. Not proved: that those specifications match the format documents, how small a result gets, speed or memory. For input from others use decode_within and give the largest size you accept. lz4 and zstd files that need a dictionary aren't read, and zstd refuses windows above 512 MiB. Running out of memory still ends the program. Requires x86-64 Linux with AVX2."
+    },
+    "rattle_timezones": {
+      "description": "Converts between UTC and the clocks of any place, with the IANA time zone database built in: skipped and repeated hours, future daylight saving rules, dates and text.",
+      "tags": [
+        "time",
+        "timezones",
+        "dates"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-timezones",
+      "tests": "tests/main.rt; tools/against_python.py compares every zone with Python's zoneinfo",
+      "deps": [
+        "std"
+      ],
+      "caveats": "The built-in database is IANA release 2026f: when a place changes its clocks, only a new version of this library or a TZif file you load has it. The data is in the release's rearguard form, so the daylight flag can differ from other copies: in Europe/Dublin, summer is the daylight time. Proved: what the lookups and conversions do with a zone's data. Not proved: that the data is right about a place, that the built-in tables match IANA's files (compared once for this listing: all 597 zones agree with that release in its rearguard form), or that the specifications of the calendar and file format match their standards. Running out of memory still ends the program. Requires x86-64 Linux with AVX2."
     }
   }
 }
