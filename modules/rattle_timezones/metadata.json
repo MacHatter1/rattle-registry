@@ -1,0 +1,16 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-timezones",
+    "maintainers": [
+        {
+            "name": "alexvresearch",
+            "github": "alexvresearch"
+        }
+    ],
+    "repository": [
+        "github:alexvresearch/rattle-timezones"
+    ],
+    "yanked_versions": {},
+    "versions": [
+        "0.1.1"
+    ]
+}

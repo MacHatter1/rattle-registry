@@ -145,3 +145,5 @@ The modules this registry serves. Each has a page at
 | [`rattle_framework_typescript`](https://github.com/jtrefry/rattle-framework-typescript) | 0.3.0 | TypeScript client made from your routes and types — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_upload`](https://github.com/jtrefry/rattle-framework-upload) | 0.3.0 | multipart file uploads with limits — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_websocket`](https://github.com/jtrefry/rattle-framework-websocket) | 0.3.0 | WebSocket server with typed messages and limits — Rust dialect, `#![never_panics]` |
+| [`rattle_compression`](https://github.com/alexvresearch/rattle-compression) | 0.1.0 | gzip, zlib, DEFLATE, Snappy, LZ4 and Zstandard, both directions — plain Rattle, `#![total]` |
+| [`rattle_timezones`](https://github.com/alexvresearch/rattle-timezones) | 0.1.1 | UTC to local clocks and back, IANA 2026f built in — plain Rattle, `#![total]` |

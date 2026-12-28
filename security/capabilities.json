@@ -289,6 +289,11 @@
       "pure"
     ]
   },
+  "rattle_compression": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_cron": {
     "0.0.0-20261220": [
       "pure"
@@ -915,6 +920,11 @@
     "0.1.0": [
       "pure"
     ],
+    "0.1.1": [
+      "pure"
+    ]
+  },
+  "rattle_timezones": {
     "0.1.1": [
       "pure"
     ]

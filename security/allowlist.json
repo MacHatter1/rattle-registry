@@ -6106,6 +6106,18 @@
       "version": "0.3.0",
       "finding": "hatch-unproved:tests/BUILD.bazel",
       "reason": "unproved_tests names the tests module of tests/network.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_compression",
+      "version": "0.1.0",
+      "finding": "minified:compression_zstd/proofs/Fse.antt",
+      "reason": "compression_zstd/proofs/Fse.antt line 6 is one `use` list of proof goal names, 1,008 bytes. It is readable as it is, and a proof file."
+    },
+    {
+      "module": "rattle_timezones",
+      "version": "0.1.1",
+      "finding": "minified:src/data.rt",
+      "reason": "src/data.rt has 215 lines over 1,000 bytes, each one byte string in static FILES that holds the TZif data of a time zone; there is no code on them. Compared on a throwaway box with IANA release 2026f (rearguard form, zic -b fat) run through the author's tools/embed.py: all 597 zones have the same offsets, abbreviations, daylight flags, change times and rule, and 596 are byte for byte the same."
     }
   ]
 }
