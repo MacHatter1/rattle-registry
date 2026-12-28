@@ -366,6 +366,13 @@
       "dialect"
     ]
   },
+  "rattle_framework_email": {
+    "0.3.0": [
+      "dialect",
+      "net",
+      "io"
+    ]
+  },
   "rattle_framework_gzip": {
     "0.3.0": [
       "dialect",
@@ -378,9 +385,56 @@
       "dialect"
     ]
   },
+  "rattle_framework_http": {
+    "0.3.0": [
+      "dialect",
+      "net",
+      "io"
+    ]
+  },
+  "rattle_framework_jobs": {
+    "0.3.0": [
+      "dialect",
+      "io"
+    ]
+  },
   "rattle_framework_json": {
     "0.3.0": [
       "dialect"
+    ]
+  },
+  "rattle_framework_passkey": {
+    "0.3.0": [
+      "dialect"
+    ]
+  },
+  "rattle_framework_postgres": {
+    "0.3.0": [
+      "dialect",
+      "net",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_framework_store": {
+    "0.3.0": [
+      "dialect",
+      "io"
+    ]
+  },
+  "rattle_framework_store_files": {
+    "0.3.0": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_framework_store_postgres": {
+    "0.3.0": [
+      "dialect",
+      "net",
+      "io"
     ]
   },
   "rattle_funding": {

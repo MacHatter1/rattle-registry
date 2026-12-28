@@ -128,3 +128,11 @@ The modules this registry serves. Each has a page at
 | [`rattle_framework_gzip`](https://github.com/jtrefry/rattle-framework-gzip) | 0.3.0 | gzip and DEFLATE in both directions, levels 0 to 9, output limit, message streams — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_html`](https://github.com/jtrefry/rattle-framework-html) | 0.3.0 | HTML that is escaped while it is built, with safe links — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_json`](https://github.com/jtrefry/rattle-framework-json) | 0.3.0 | JSON into your own types and back with `#[derive]`, errors with their place, JSON Schema — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_http`](https://github.com/jtrefry/rattle-framework-http) | 0.3.0 | HTTP/1.1 parsing, writing and a small client, with limits and cookies; no TLS — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_email`](https://github.com/jtrefry/rattle-framework-email) | 0.3.0 | checked addresses and messages, sent to a local mail program over SMTP — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_postgres`](https://github.com/jtrefry/rattle-framework-postgres) | 0.3.0 | PostgreSQL client with values sent apart from SQL and SCRAM login; no TLS — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_store`](https://github.com/jtrefry/rattle-framework-store) | 0.3.0 | typed records that change together — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_passkey`](https://github.com/jtrefry/rattle-framework-passkey) | 0.3.0 | passkey sign-in (WebAuthn, ES256) — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_jobs`](https://github.com/jtrefry/rattle-framework-jobs) | 0.3.0 | job queue with retries, in the same transaction as your records — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_store_files`](https://github.com/jtrefry/rattle-framework-store-files) | 0.3.0 | record storage in plain files that survives crashes — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_store_postgres`](https://github.com/jtrefry/rattle-framework-store-postgres) | 0.3.0 | record storage in PostgreSQL — Rust dialect, `#![never_panics]` |
