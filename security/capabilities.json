@@ -196,6 +196,11 @@
       "fs",
       "env",
       "io"
+    ],
+    "0.3.0": [
+      "fs",
+      "env",
+      "io"
     ]
   },
   "pbwire_rattle": {
