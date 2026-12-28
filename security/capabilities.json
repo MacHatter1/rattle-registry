@@ -743,6 +743,11 @@
       "io"
     ]
   },
+  "rattle_query": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_queue": {
     "0.1.0": [
       "dialect",
@@ -806,7 +811,17 @@
       "io"
     ]
   },
+  "rattle_sparse_matrices": {
+    "0.1.1": [
+      "pure"
+    ]
+  },
   "rattle_sqlite": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_statistics": {
     "0.1.0": [
       "pure"
     ]

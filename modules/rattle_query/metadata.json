@@ -1,0 +1,9 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-query",
+    "maintainers": [{"name":"alexvresearch","github":"alexvresearch"}],
+    "repository": ["github:alexvresearch/rattle-query"],
+    "yanked_versions": {},
+    "versions": [
+        "0.1.0"
+    ]
+}

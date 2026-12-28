@@ -128,6 +128,9 @@ The modules this registry serves. Each has a page at
 | [`rattle_framework_gzip`](https://github.com/jtrefry/rattle-framework-gzip) | 0.3.0 | gzip and DEFLATE in both directions, levels 0 to 9, output limit, message streams — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_html`](https://github.com/jtrefry/rattle-framework-html) | 0.3.0 | HTML that is escaped while it is built, with safe links — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_json`](https://github.com/jtrefry/rattle-framework-json) | 0.3.0 | JSON into your own types and back with `#[derive]`, errors with their place, JSON Schema — Rust dialect, `#![never_panics]` |
+| [`rattle_query`](https://github.com/alexvresearch/rattle-query) | 0.1.0 | SQL on in-memory tables with parameters, joins, grouping and subqueries — plain Rattle, `#![total]` |
+| [`rattle_sparse_matrices`](https://github.com/alexvresearch/rattle-sparse-matrices) | 0.1.1 | sparse matrices, direct and iterative solvers and least squares — plain Rattle, `#![total]` |
+| [`rattle_statistics`](https://github.com/alexvresearch/rattle-statistics) | 0.1.0 | sample summaries, distributions, hypothesis tests, confidence intervals and random samples — plain Rattle, `#![total]` |
 | [`rattle_framework_http`](https://github.com/jtrefry/rattle-framework-http) | 0.3.0 | HTTP/1.1 parsing, writing and a small client, with limits and cookies; no TLS — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_email`](https://github.com/jtrefry/rattle-framework-email) | 0.3.0 | checked addresses and messages, sent to a local mail program over SMTP — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_postgres`](https://github.com/jtrefry/rattle-framework-postgres) | 0.3.0 | PostgreSQL client with values sent apart from SQL and SCRAM login; no TLS — Rust dialect, `#![never_panics]` |
