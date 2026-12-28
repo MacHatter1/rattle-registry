@@ -354,6 +354,35 @@
       "dialect"
     ]
   },
+  "rattle_framework_base": {
+    "0.3.0": [
+      "dialect",
+      "fs",
+      "io"
+    ]
+  },
+  "rattle_framework_crypto": {
+    "0.3.0": [
+      "dialect"
+    ]
+  },
+  "rattle_framework_gzip": {
+    "0.3.0": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_framework_html": {
+    "0.3.0": [
+      "dialect"
+    ]
+  },
+  "rattle_framework_json": {
+    "0.3.0": [
+      "dialect"
+    ]
+  },
   "rattle_funding": {
     "0.0.0-20261218": [
       "dialect",

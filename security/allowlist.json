@@ -5398,6 +5398,162 @@
       "version": "0.1.3",
       "finding": "minified:mcp/src/lib.rt",
       "reason": "Line 18 (1,713 bytes) is one raw string constant, REMEMBER: the JSON Schema of the moult_remember tool, with its fifteen property descriptions in English. Read: plain JSON text that the server sends to an MCP client, nothing encoded. New since 0.1.2: a longer description of `covers`."
+    },
+    {
+      "module": "rattle_framework_base",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle, the author's checkout beside the repository). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_framework_base",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt declares #![dialect(Rust)], the Rust dialect, whose standard names the scan cannot follow as precisely as plain Rattle's. The library is proved never to panic, and the caveats say what is tested and not proved."
+    },
+    {
+      "module": "rattle_framework_base",
+      "version": "0.3.0",
+      "finding": "cap-fs",
+      "reason": "src/random.rt opens /dev/urandom for reading, for random_bytes. No other file is opened."
+    },
+    {
+      "module": "rattle_framework_base",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "src/clock.rt reads the monotonic and system clocks and sleeps; src/sync.rt starts threads, locks, waits on a condition variable and writes to standard output and standard error; src/random.rt reads /dev/urandom. No network and no other files. Disclosed in the caveats."
+    },
+    {
+      "module": "rattle_framework_base",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False: it builds the library's #[cfg(test)] modules, which panic on failure. The library target itself is proved."
+    },
+    {
+      "module": "rattle_framework_base",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests in BUILD.bazel names only modules that are #[cfg(test)]: base64-tests, base64url-tests, clock-tests, hex-tests, random-tests and watched_tests. The other modules are proved."
+    },
+    {
+      "module": "rattle_framework_crypto",
+      "version": "0.3.0",
+      "finding": "blob:src/vectors.rt",
+      "reason": "src/vectors.rt is #[cfg(test)] only: test vectors as hex text from NIST CAVP, RFC 4231, RFC 7914 and Wycheproof. On 2026-12-28, on a throwaway box, the author's scripts/fetch_vectors.sh downloaded the published files, their SHA-256 matched the ones it lists, and the vectors.rt it wrote was byte for byte the released one (sha256 e8f8fdae3b55b4bf9f7e0f4ce6ed8db1b8721ae72b53a8f720dc29c88fd6c481)."
+    },
+    {
+      "module": "rattle_framework_crypto",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle, the author's checkout beside the repository). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_framework_crypto",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt declares #![dialect(Rust)], the Rust dialect, whose standard names the scan cannot follow as precisely as plain Rattle's. The library is proved never to panic, and the caveats say what is tested and not proved."
+    },
+    {
+      "module": "rattle_framework_crypto",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False: it builds the library's #[cfg(test)] modules, which panic on failure. The library target itself is proved."
+    },
+    {
+      "module": "rattle_framework_crypto",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests in BUILD.bazel names only modules that are #[cfg(test)]: test_util and the -tests modules of ct, hmac, keccak, p256, pbkdf2, secp256k1, sha256, sha384 and wipe. The other modules are proved."
+    },
+    {
+      "module": "rattle_framework_crypto",
+      "version": "0.3.0",
+      "finding": "minified:src/vectors.rt",
+      "reason": "The long lines are the hex strings of the test vectors (see the blob finding); no code is on those lines."
+    },
+    {
+      "module": "rattle_framework_gzip",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle, the author's checkout beside the repository). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_framework_gzip",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt declares #![dialect(Rust)], the Rust dialect, whose standard names the scan cannot follow as precisely as plain Rattle's. The library is proved never to panic, and the caveats say what is tested and not proved."
+    },
+    {
+      "module": "rattle_framework_gzip",
+      "version": "0.3.0",
+      "finding": "cap-env",
+      "reason": "tools/gzip_cli.rt, the command line tool //:gzip_cli, reads its arguments. The library does not."
+    },
+    {
+      "module": "rattle_framework_gzip",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "tools/gzip_cli.rt reads standard input and writes standard output and standard error. The library does no IO."
+    },
+    {
+      "module": "rattle_framework_gzip",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False: it builds the library's #[cfg(test)] modules, which panic on failure. The library target itself is proved."
+    },
+    {
+      "module": "rattle_framework_gzip",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests in BUILD.bazel names only modules that are #[cfg(test)]: tests and the -tests modules of crc32, deflate, error, gzip, huffman, inflate and tables. The other modules are proved."
+    },
+    {
+      "module": "rattle_framework_html",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle, the author's checkout beside the repository). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_framework_html",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt declares #![dialect(Rust)], the Rust dialect, whose standard names the scan cannot follow as precisely as plain Rattle's. The library is proved never to panic, and the caveats say what is tested and not proved."
+    },
+    {
+      "module": "rattle_framework_html",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False: it builds the library's #[cfg(test)] modules, which panic on failure. The library target itself is proved."
+    },
+    {
+      "module": "rattle_framework_html",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests in BUILD.bazel names only modules that are #[cfg(test)]: html-tests. The other modules are proved."
+    },
+    {
+      "module": "rattle_framework_json",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle, the author's checkout beside the repository). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_framework_json",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt declares #![dialect(Rust)], the Rust dialect, whose standard names the scan cannot follow as precisely as plain Rattle's. The library is proved never to panic, and the caveats say what is tested and not proved."
+    },
+    {
+      "module": "rattle_framework_json",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False: it builds the library's #[cfg(test)] modules, which panic on failure. The library target itself is proved."
+    },
+    {
+      "module": "rattle_framework_json",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests in BUILD.bazel names only modules that are #[cfg(test)]: dict_tests, tests and the -tests modules of error, parse, schema, typed, value and write. The other modules are proved."
     }
   ]
 }
