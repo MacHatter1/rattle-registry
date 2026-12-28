@@ -2330,7 +2330,7 @@
       "deps": [
         "std"
       ],
-      "caveats": "The join contract describes the index lookup. Equivalence to comparing every pair of rows is unproved. ORDER BY with LIMIT sorts all rows. Requires x86-64 Linux with AVX2."
+      "caveats": "The join contract describes the index lookup. Equivalence to comparing every pair of rows is unproved. ORDER BY with LIMIT sorts all rows. Requires x86-64 Linux with AVX2. A NaN, in a float column or from CAST('nan' AS REAL), compares equal to every number, so WHERE x = 5 also returns the rows where x is NaN."
     },
     "rattle_sparse_matrices": {
       "description": "Build sparse matrices from triplets or CSR arrays, multiply them, solve linear systems and fit least squares.",
@@ -2411,7 +2411,7 @@
         "rattle_framework_crypto"
       ],
       "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
-      "caveats": "Depend on @rattle_framework_postgres//:postgres; the crate is called postgres. //:postgres_unproved is the same code built without proofs. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. No TLS: keep the database on the same machine or a private network. Config::from_env refuses PGSSLMODE=require and stronger. Cleartext and MD5 passwords are off unless you allow them; with an empty password the server does not have to prove anything. Use query_params for values. query sends its text as it is, and bind_params is safe only when the server's standard_conforming_strings is on. Values are text, one statement at a time with query_params; a value that is not UTF-8 is an error. One message is at most 8 MiB, but the number of rows has no limit and all are kept in memory. No COPY and no LISTEN. Drop a Client after an input or protocol error."
+      "caveats": "Depend on @rattle_framework_postgres//:postgres; the crate is called postgres. //:postgres_unproved is the same code built without proofs. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. No TLS: keep the database on the same machine or a private network. Only the first address of a host name is tried, so localhost can fail where it means ::1 first. Config::from_env refuses PGSSLMODE=require and stronger. Cleartext and MD5 passwords are off unless you allow them; with an empty password the server does not have to prove anything. Use query_params for values. query sends its text as it is, and bind_params is safe only when the server's standard_conforming_strings is on. Values are text, one statement at a time with query_params; a value that is not UTF-8 is an error. One message is at most 8 MiB, but the number of rows has no limit and all are kept in memory. No COPY and no LISTEN. Drop a Client after an input or protocol error."
     },
     "rattle_framework_store": {
       "description": "Records that change together: a transaction reads and writes several typed records and runs again if one changed meanwhile.",
@@ -2468,7 +2468,7 @@
       "caveats": "Depend on @rattle_framework_jobs//:jobs; the crate is called jobs. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. A job can be done twice, when a worker crashes or takes longer than it said: use its id to do outside work once. After 10 tries a job moves to the failed list. Jobs are kept in the storage you give it, so with Store::memory they are lost on restart. Due jobs are not taken in a strict order."
     },
     "rattle_framework_store_files": {
-      "description": "Storage for rattle_framework_store in plain files, written so that a crash or a power cut never leaves half a change.",
+      "description": "Storage for rattle_framework_store in plain files, written so that a crash or a power cut in the middle of a save does not leave half a change.",
       "tags": [
         "storage",
         "files"
@@ -2483,7 +2483,7 @@
         "rattle_framework_store"
       ],
       "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
-      "caveats": "Depend on @rattle_framework_store_files//:store_files; the crate is called store_files. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. One program at a time can open a folder. All reads and saves wait for one another, each record is a file, and list reads all names of its folder. The promise about power cuts relies on the disk and file system keeping what was synced; the author tests it with a pretend disk, not by cutting power."
+      "caveats": "Depend on @rattle_framework_store_files//:store_files; the crate is called store_files. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. One program at a time can open a folder. All reads and saves wait for one another, each record is a file, and list reads all names of its folder. The promise about power cuts relies on the disk and file system keeping what was synced; the author tests it with a pretend disk, not by cutting power. One case does leave half: if the power fails while a start is still finishing an interrupted save."
     },
     "rattle_framework_store_postgres": {
       "description": "Storage for rattle_framework_store in a PostgreSQL table, with a small connection pool.",
@@ -2504,6 +2504,125 @@
       ],
       "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
       "caveats": "Depend on @rattle_framework_store_postgres//:store_postgres; the crate is called store_postgres. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. You run the PostgreSQL server; there is no TLS. It creates the table (records unless you name another) and an index if they are missing. A caller waits without a time limit for one of the connections, 8 unless you say otherwise. A record is at most about 8 MiB."
+    },
+    "rattle_framework_axum": {
+      "description": "A web server and router: typed request data, routes checked when the program is built, sign-in required unless a route says public, and refusal of cross-site requests.",
+      "tags": [
+        "http",
+        "web",
+        "server"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-axum",
+      "tests": "43 #[test] functions in @rattle_framework_axum//:axum_test, //:out_of_files_test and //core:axum_core_test",
+      "deps": [
+        "std",
+        "rattle_framework_base",
+        "rattle_framework_http",
+        "rattle_framework_json"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_axum//:axum; the crate is called axum. //:axum_unproved is the same code built without proofs. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. No TLS. Requests from other sites are refused by their Origin and Sec-Fetch-Site headers, for other methods than GET, HEAD and OPTIONS, so change nothing in a GET route. A list of your own checks in routes! replaces that one: keep refuse_cross_site in it. Repeated and trailing slashes are ignored when a route is matched. Remote sends its key over plain HTTP: use it on the same machine or a private network. One thread per connection, at most 256 unless you change it, and nothing limits one client's share of them."
+    },
+    "rattle_framework_api": {
+      "description": "A JSON API on rattle_framework_axum: bearer API keys, settings from the environment, health and readiness routes, and an OpenAPI description made from the routes.",
+      "tags": [
+        "api",
+        "web",
+        "openapi"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-api",
+      "tests": "13 #[test] functions in @rattle_framework_api//:api_test",
+      "deps": [
+        "std",
+        "rattle_framework_base",
+        "rattle_framework_http",
+        "rattle_framework_json",
+        "rattle_framework_axum",
+        "rattle_framework_crypto"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_api//:api; the crate is called api. //:api_unproved is the same code built without proofs. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. The limits of rattle_framework_axum apply; there is no TLS. A key opens every route: which records a caller may see is your code's job. Keys come from API_KEYS, at least 16 bytes each. /health and /ready need no key. It listens on 127.0.0.1 unless BIND_ADDRESS says otherwise; the Dockerfile in the archive says 0.0.0.0."
+    },
+    "rattle_framework_rate_limit": {
+      "description": "A limit on requests per caller, run as a check before your routes.",
+      "tags": [
+        "web",
+        "rate-limit"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-rate-limit",
+      "tests": "8 #[test] functions in @rattle_framework_rate_limit//:rate_limit_test",
+      "deps": [
+        "std",
+        "rattle_framework_base",
+        "rattle_framework_http",
+        "rattle_framework_json",
+        "rattle_framework_axum"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_rate_limit//:rate_limit; the crate is called rate_limit. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. Counts are in memory: a restart forgets them and several servers count separately. Callers are told apart by address, IPv6 by its /64. A caller can use a whole minute's requests at once. Behind a proxy, name it with proxy, or all callers share the proxy's limit; the last address in the header you name is then believed. Beyond 100,000 callers, new ones share one limit."
+    },
+    "rattle_framework_typescript": {
+      "description": "A TypeScript client made from your routes and types, which checks the server's answers while it runs.",
+      "tags": [
+        "web",
+        "typescript",
+        "codegen"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-typescript",
+      "tests": "2 #[test] functions in @rattle_framework_typescript//:typescript_test; scripts/test_client.sh checks the client with TypeScript",
+      "deps": [
+        "std",
+        "rattle_framework_base",
+        "rattle_framework_http",
+        "rattle_framework_json",
+        "rattle_framework_axum"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_typescript//:typescript; the crate is called typescript. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. It gives you the client as text; you write it to a file and build it. The client's code is TypeScript inside the library and nothing about it is proved."
+    },
+    "rattle_framework_upload": {
+      "description": "File uploads (multipart/form-data) read piece by piece, with limits, and saved under random names.",
+      "tags": [
+        "web",
+        "upload",
+        "multipart"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-upload",
+      "tests": "13 #[test] functions in @rattle_framework_upload//:upload_test; scripts/check_curl.sh sends files with curl",
+      "deps": [
+        "std",
+        "rattle_framework_base",
+        "rattle_framework_http",
+        "rattle_framework_json",
+        "rattle_framework_axum"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_upload//:upload; the crate is called upload. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. 10 MB, 100 parts and 300 seconds unless you change them. A file's name and content type are what the sender says: the name is cut to its last part, and save_in stores the file under a random name, without looking at what is in it. A saved file is removed again unless you call keep."
+    },
+    "rattle_framework_websocket": {
+      "description": "WebSockets for rattle_framework_axum: typed messages, limits on size and rate, and compression if you ask for it.",
+      "tags": [
+        "web",
+        "websocket"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-websocket",
+      "tests": "48 #[test] functions in @rattle_framework_websocket//:websocket_test and //tests:network_test",
+      "deps": [
+        "std",
+        "rattle_framework_base",
+        "rattle_framework_http",
+        "rattle_framework_json",
+        "rattle_framework_gzip",
+        "rattle_framework_axum"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_websocket//:websocket; the crate is called websocket. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. Server side only, without TLS. 64 KiB for a message and 50 frames a second, 100 at once, unless you change them. A connection on which nothing arrives for 60 seconds is closed unless you change websocket_idle. A handshake that names another site as its Origin is refused; one without Origin passes. Compression is off unless you call compress: leave it off where a message holds both secrets and a stranger's text."
     }
   }
 }

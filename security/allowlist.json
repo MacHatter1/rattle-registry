@@ -5830,6 +5830,258 @@
       "version": "0.3.0",
       "finding": "hatch-unproved:BUILD.bazel",
       "reason": "unproved_tests in BUILD.bazel names only modules that are #[cfg(test)]: tests. The other modules are proved."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "MODULE.bazel points the author's own modules and rattle at folders beside the checkout with local_path_override, which Bazel ignores in a dependency."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "the library is written in the Rust dialect with #![dialect(Rust)] and #![never_panics]; its library targets are proved on every build."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "cap-env",
+      "reason": "src/run.rt, argument, reads the program's command line arguments when the program calls it. No environment variables are read."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "core/src/body.rt and call.rt read a request and write its response, core/src/error.rt turns io errors into HTTP errors, and src/run.rt and serve.rt run the server. No files are opened outside tests."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "cap-net",
+      "reason": "src/run.rt listens on the address the program gives and src/serve.rt serves the connections; to stop, serve.rt connects once to its own address. core/src/call.rt names the caller's address. src/tests.rt is #[cfg(test)]."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "cap-process",
+      "reason": "src/run.rt, exit, gives main its ExitCode. No program is started."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False for the #[cfg(test)] modules, which panic on failure; //:axum_unproved is the same library built without proofs, offered beside it. //:axum is proved. out_of_files is a test of its own."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:core/BUILD.bazel",
+      "reason": "rattle_test in core/BUILD.bazel sets proved = False for the #[cfg(test)] modules of core, which panic on failure; //core:axum_core is proved."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests names the tests module of lib.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:core/BUILD.bazel",
+      "reason": "unproved_tests names the tests modules of form.rt, origin.rt, path.rt, query.rt and request_id.rt in core, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_api",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "MODULE.bazel points the author's own modules and rattle at folders beside the checkout with local_path_override, which Bazel ignores in a dependency."
+    },
+    {
+      "module": "rattle_framework_api",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "the library is written in the Rust dialect with #![dialect(Rust)] and #![never_panics]; its library targets are proved on every build."
+    },
+    {
+      "module": "rattle_framework_api",
+      "version": "0.3.0",
+      "finding": "cap-env",
+      "reason": "src/config.rt, setting and Config::from_env, reads BIND_ADDRESS, PORT, MAX_HEADER_BYTES, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS, MAX_CONNECTIONS and API_KEYS, and any name the program asks setting for, only when the program calls them."
+    },
+    {
+      "module": "rattle_framework_api",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "src/config.rt, keys.rt, routes.rt and lib.rt uses std::io only for its Error and Result types; src/tests.rt is #[cfg(test)]. No files."
+    },
+    {
+      "module": "rattle_framework_api",
+      "version": "0.3.0",
+      "finding": "cap-net",
+      "reason": "src/config.rt uses the address types for BIND_ADDRESS and PORT; rattle_framework_axum listens."
+    },
+    {
+      "module": "rattle_framework_api",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False for the #[cfg(test)] modules, which panic on failure; //:api_unproved is the same library built without proofs, offered beside it. //:api is proved."
+    },
+    {
+      "module": "rattle_framework_api",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests names the tests modules of lib.rt, config.rt and keys.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_rate_limit",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "MODULE.bazel points the author's own modules and rattle at folders beside the checkout with local_path_override, which Bazel ignores in a dependency."
+    },
+    {
+      "module": "rattle_framework_rate_limit",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "the library is written in the Rust dialect with #![dialect(Rust)] and #![never_panics]; its library targets are proved on every build."
+    },
+    {
+      "module": "rattle_framework_rate_limit",
+      "version": "0.3.0",
+      "finding": "cap-net",
+      "reason": "src/limiter.rt uses std::net only for the IpAddr type. Nothing listens or connects."
+    },
+    {
+      "module": "rattle_framework_rate_limit",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False for the #[cfg(test)] modules, which panic on failure; the library itself is proved."
+    },
+    {
+      "module": "rattle_framework_rate_limit",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests names the tests module of limiter.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_typescript",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "MODULE.bazel points the author's own modules and rattle at folders beside the checkout with local_path_override, which Bazel ignores in a dependency."
+    },
+    {
+      "module": "rattle_framework_typescript",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "the library is written in the Rust dialect with #![dialect(Rust)] and #![never_panics]; its library targets are proved on every build."
+    },
+    {
+      "module": "rattle_framework_typescript",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False for the #[cfg(test)] modules, which panic on failure; the library itself is proved."
+    },
+    {
+      "module": "rattle_framework_typescript",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests names the tests module of typescript.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "MODULE.bazel points the author's own modules and rattle at folders beside the checkout with local_path_override, which Bazel ignores in a dependency."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "the library is written in the Rust dialect with #![dialect(Rust)] and #![never_panics]; its library targets are proved on every build."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "cap-env",
+      "reason": "Only src/tests.rt, which is #[cfg(test)], reads the environment, for a temporary folder. The library does not."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "cap-fs",
+      "reason": "src/part.rt, save_in, creates a file under a random name in the folder the program gives, syncs it, and removes it again unless keep is called. src/tests.rt, #[cfg(test)], uses folders of its own."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "src/form.rt reads the request body and src/part.rt writes that file; src/tests.rt is #[cfg(test)]."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "cap-net",
+      "reason": "Only src/tests.rt, which is #[cfg(test)], uses std::net, to reach a server of its own on 127.0.0.1."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False for the #[cfg(test)] modules, which panic on failure; the library itself is proved."
+    },
+    {
+      "module": "rattle_framework_upload",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests names the tests modules of lib.rt and header.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "MODULE.bazel points the author's own modules and rattle at folders beside the checkout with local_path_override, which Bazel ignores in a dependency."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "the library is written in the Rust dialect with #![dialect(Rust)] and #![never_panics]; its library targets are proved on every build."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "src/socket.rt reads and writes a connection that rattle_framework_axum accepted. No files."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "cap-net",
+      "reason": "std::net appears only in #[cfg(test)] modules: two tests in src/socket.rt and tests/network.rt, on 127.0.0.1."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_test in BUILD.bazel sets proved = False for the #[cfg(test)] modules, which panic on failure; the library itself is proved."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "hatch-proved-false:tests/BUILD.bazel",
+      "reason": "tests/BUILD.bazel builds network.rt, a test over real connections, with proved = False."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:BUILD.bazel",
+      "reason": "unproved_tests names the tests modules of frame.rt and socket.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_websocket",
+      "version": "0.3.0",
+      "finding": "hatch-unproved:tests/BUILD.bazel",
+      "reason": "unproved_tests names the tests module of tests/network.rt, which are #[cfg(test)] modules; no code outside them is left unproved."
     }
   ]
 }

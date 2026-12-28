@@ -139,3 +139,9 @@ The modules this registry serves. Each has a page at
 | [`rattle_framework_jobs`](https://github.com/jtrefry/rattle-framework-jobs) | 0.3.0 | job queue with retries, in the same transaction as your records — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_store_files`](https://github.com/jtrefry/rattle-framework-store-files) | 0.3.0 | record storage in plain files that survives crashes — Rust dialect, `#![never_panics]` |
 | [`rattle_framework_store_postgres`](https://github.com/jtrefry/rattle-framework-store-postgres) | 0.3.0 | record storage in PostgreSQL — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_axum`](https://github.com/jtrefry/rattle-framework-axum) | 0.3.0 | web server and router with sign-in by default and cross-site refusal; no TLS — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_api`](https://github.com/jtrefry/rattle-framework-api) | 0.3.0 | JSON API with bearer keys and OpenAPI — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_rate_limit`](https://github.com/jtrefry/rattle-framework-rate-limit) | 0.3.0 | requests per caller, counted in memory — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_typescript`](https://github.com/jtrefry/rattle-framework-typescript) | 0.3.0 | TypeScript client made from your routes and types — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_upload`](https://github.com/jtrefry/rattle-framework-upload) | 0.3.0 | multipart file uploads with limits — Rust dialect, `#![never_panics]` |
+| [`rattle_framework_websocket`](https://github.com/jtrefry/rattle-framework-websocket) | 0.3.0 | WebSocket server with typed messages and limits — Rust dialect, `#![never_panics]` |

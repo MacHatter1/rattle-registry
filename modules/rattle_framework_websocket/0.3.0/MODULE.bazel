@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+
+module(name = "rattle_framework_websocket", version = "0.3.0")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
+
+bazel_dep(name = "rattle_framework_base", version = "0.3.0")
+local_path_override(
+    module_name = "rattle_framework_base",
+    path = "../rattle-framework-base",
+)
+
+bazel_dep(name = "rattle_framework_http", version = "0.3.0")
+local_path_override(
+    module_name = "rattle_framework_http",
+    path = "../rattle-framework-http",
+)
+
+bazel_dep(name = "rattle_framework_json", version = "0.3.0")
+local_path_override(
+    module_name = "rattle_framework_json",
+    path = "../rattle-framework-json",
+)
+
+bazel_dep(name = "rattle_framework_gzip", version = "0.3.0")
+local_path_override(
+    module_name = "rattle_framework_gzip",
+    path = "../rattle-framework-gzip",
+)
+
+bazel_dep(name = "rattle_framework_axum", version = "0.3.0")
+local_path_override(
+    module_name = "rattle_framework_axum",
+    path = "../rattle-framework-axum",
+)
