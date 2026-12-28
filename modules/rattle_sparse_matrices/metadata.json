@@ -1,0 +1,9 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-sparse-matrices",
+    "maintainers": [{"name":"alexvresearch","github":"alexvresearch"}],
+    "repository": ["github:alexvresearch/rattle-sparse-matrices"],
+    "yanked_versions": {},
+    "versions": [
+        "0.1.1"
+    ]
+}

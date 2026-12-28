@@ -2316,6 +2316,51 @@
       ],
       "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
       "caveats": "Depend on @rattle_framework_json//:json; the crate is called json. //:json_unproved is the same code built without proofs. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. The parser refuses more than 128 levels. A number with a fraction or exponent, or too large for i64, is read as f64, and one too large for f64, such as 1e999, is read as infinity, which writing then refuses. u64 and usize values above the i64 range are written rounded (u64::MAX as 18446744073709552000). -0 is read as 0. A Value keeps a repeated key, and get gives the first; the derived types refuse repeated and unknown keys. The derives take structs with named fields, enums of names and enums of structs, without type parameters. Types::check is for tests and covers only the schemas that the library writes. The library does no IO; the examples print to standard output."
+    },
+    "rattle_query": {
+      "description": "Run SQL SELECT statements on tables in memory with parameters, joins, grouping, subqueries and set operations.",
+      "tags": [
+        "database",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-query",
+      "tests": "runtime tests and comparisons with SQLite",
+      "deps": [
+        "std"
+      ],
+      "caveats": "The join contract describes the index lookup. Equivalence to comparing every pair of rows is unproved. ORDER BY with LIMIT sorts all rows. Requires x86-64 Linux with AVX2."
+    },
+    "rattle_sparse_matrices": {
+      "description": "Build sparse matrices from triplets or CSR arrays, multiply them, solve linear systems and fit least squares.",
+      "tags": [
+        "linear-algebra",
+        "math"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-sparse-matrices",
+      "tests": "solver tests and comparisons with dense operations on random matrices",
+      "deps": [
+        "std"
+      ],
+      "caveats": "The target is @rattle_sparse_matrices//:sparse. Contracts specify the order of floating-point operations. They give no bound on rounding error or guarantee of convergence. Check settled and error. The conjugate gradients solver assumes symmetry without checking it. Requires x86-64 Linux with AVX2."
+    },
+    "rattle_statistics": {
+      "description": "Summarize samples, fit histograms, evaluate distributions, test hypotheses, compute confidence intervals and draw repeatable random samples.",
+      "tags": [
+        "statistics",
+        "math"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-statistics",
+      "tests": "runtime tests and numerical reference comparisons",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Contracts specify the sequence of 64-bit floating-point operations. Tests measure numerical accuracy. The proofs give no bound on the distance to the real-valued result. Requires x86-64 Linux with AVX2."
     }
   }
 }
