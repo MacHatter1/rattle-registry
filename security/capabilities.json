@@ -359,6 +359,23 @@
       "dialect"
     ]
   },
+  "rattle_framework_api": {
+    "0.3.0": [
+      "dialect",
+      "net",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_framework_axum": {
+    "0.3.0": [
+      "dialect",
+      "net",
+      "process",
+      "env",
+      "io"
+    ]
+  },
   "rattle_framework_base": {
     "0.3.0": [
       "dialect",
@@ -421,6 +438,12 @@
       "io"
     ]
   },
+  "rattle_framework_rate_limit": {
+    "0.3.0": [
+      "dialect",
+      "net"
+    ]
+  },
   "rattle_framework_store": {
     "0.3.0": [
       "dialect",
@@ -436,6 +459,27 @@
     ]
   },
   "rattle_framework_store_postgres": {
+    "0.3.0": [
+      "dialect",
+      "net",
+      "io"
+    ]
+  },
+  "rattle_framework_typescript": {
+    "0.3.0": [
+      "dialect"
+    ]
+  },
+  "rattle_framework_upload": {
+    "0.3.0": [
+      "dialect",
+      "fs",
+      "net",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_framework_websocket": {
     "0.3.0": [
       "dialect",
       "net",
