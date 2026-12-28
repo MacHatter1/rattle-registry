@@ -2238,6 +2238,84 @@
         "rattle_words"
       ],
       "caveats": "A program with three libraries, x86-64 Linux only. Only //core:moult_core is #![total]; there, with no axioms, it is proved who may change a record, that a session never replaces, withdraws or purges what the user wrote, that forgetting never takes a protected record, that a replaced record is never current again, and that a briefing keeps to its budget. The store, the MCP server and the command line do the IO and are tested, not proved: that the files hold what the core decided, that a crash loses nothing acknowledged, several writers, purging and backups rest on tests. Every session runs as the same Unix user, so the check that tells the user from a session (a code typed at a terminal) is a guard against a session that was talked into something, not a wall. A purge can't reach backups, exports or old disk blocks. Search is by words only. It has had little real use so far. 0.1.2 has faults that 0.1.3 fixes, one of them critical (a backup beside a restore); use 0.1.3."
+    },
+    "rattle_framework_base": {
+      "description": "Locks, threads, clocks, logging, secure random bytes, and hex, base64 and base64url, in versions that are proved not to panic. The base of the Rattle Framework libraries.",
+      "tags": [
+        "concurrency",
+        "time",
+        "encoding"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-base",
+      "tests": "10 #[test] functions in @rattle_framework_base//:base_test",
+      "deps": [
+        "std"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_base//:base; the crate is called base. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved, except hex::decode, whose result is proved against specs/Lib.antt. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. It reads /dev/urandom for random_bytes, starts threads, reads the clocks, and writes to standard output and standard error. spawn gives no handle, so nothing can wait for a thread to end. When the system has no clock, Moment measures zero and unix_time gives 1970."
+    },
+    "rattle_framework_crypto": {
+      "description": "SHA-256, SHA-384, HMAC-SHA-256, PBKDF2, Keccak-256, P-256 signature checks (ES256, for passkeys), secp256k1 signing and key recovery (Ethereum), and constant-time comparison.",
+      "tags": [
+        "crypto",
+        "hashing"
+      ],
+      "licence": "MIT; SHA-2, HMAC, PBKDF2 and Keccak are ported from RustCrypto crates under their MIT licence (NOTICE)",
+      "repo": "jtrefry/rattle-framework-crypto",
+      "tests": "39 #[test] functions in @rattle_framework_crypto//:crypto_test, with vectors from NIST CAVP, RFC 4231, RFC 7914 and Wycheproof",
+      "deps": [
+        "std"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_crypto//:crypto; the crate is called crypto. NOT AUDITED: the author says that nobody outside the project has reviewed it. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. Constant time and the wiping of secrets are best effort: Rattle promises nothing about timing, and the compiler may leave copies. verify_p256 only checks signatures and takes strict DER; it and recover_secp256k1 accept both s and its negative, so a signature is no unique id. recover_secp256k1 gives some key for almost any signature: compare it with the one you expect. pbkdf2_sha256 sets no minimum for the rounds. No random numbers, no encryption and no TLS. The library does no IO. The scripts in scripts/ (one downloads the test vectors) are not used by any build target."
+    },
+    "rattle_framework_gzip": {
+      "description": "gzip and DEFLATE, both directions: compression at levels 0 to 9, decompression with an output limit, a stream of messages for one connection, and CRC-32.",
+      "tags": [
+        "compression",
+        "gzip",
+        "checksum"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-gzip",
+      "tests": "29 #[test] functions in @rattle_framework_gzip//:gzip_test; scripts/crosscheck.sh compares with Python's zlib",
+      "deps": [
+        "std"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_gzip//:gzip; the crate is called gzip. It is a different library from rattle_gzip, which only decompresses. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. decompress reads files with one member only: several gzip files joined together are refused, and so is any other data after the first. It doesn't check the optional checksum of the header. inflate, for streams without a header, ignores what follows the end. Everything is in memory; there is no reading piece by piece. Decompression reads one bit at a time, so it is slow by design. Don't compress a secret together with text that a stranger can choose. The library does no IO; //:gzip_cli and the example read standard input and write to standard output."
+    },
+    "rattle_framework_html": {
+      "description": "HTML that is escaped while you build it: elements, attributes and text, with tags that always balance and links that only use http, https or mailto.",
+      "tags": [
+        "html",
+        "web"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-html",
+      "tests": "14 #[test] functions in @rattle_framework_html//:html_test",
+      "deps": [
+        "std"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_html//:html; the crate is called html. It builds HTML and doesn't parse it. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. Names of elements and attributes must be literals in the source. Attributes that start with on, and srcdoc, are left out without an error, and a link with another scheme becomes about:invalid. Html::trusted adds text without escaping. The inside of script and style elements, and the value of a style attribute, are not made safe: never put a stranger's text there. The library does no IO; the example prints to standard output."
+    },
+    "rattle_framework_json": {
+      "description": "JSON into your own types and back: a parser with a depth limit, #[derive] for structs and enums, errors that name the place, and JSON Schema from the same types.",
+      "tags": [
+        "json",
+        "parsing",
+        "serialisation"
+      ],
+      "licence": "MIT",
+      "repo": "jtrefry/rattle-framework-json",
+      "tests": "41 #[test] functions in @rattle_framework_json//:json_test",
+      "deps": [
+        "std"
+      ],
+      "author_approval": "https://github.com/jtrefry/rattle-framework-json/issues/4#issuecomment-8132514186",
+      "caveats": "Depend on @rattle_framework_json//:json; the crate is called json. //:json_unproved is the same code built without proofs. Written in the Rust dialect with #![never_panics]: proved memory safe and free of panics on every build; what it computes is tested, not proved. Running out of memory still ends the program. Research preview by its author's own account, without a security audit, not for production. x86-64 Linux only. MODULE.bazel keeps the author's local_path_override, which Bazel ignores in a dependency. The parser refuses more than 128 levels. A number with a fraction or exponent, or too large for i64, is read as f64, and one too large for f64, such as 1e999, is read as infinity, which writing then refuses. u64 and usize values above the i64 range are written rounded (u64::MAX as 18446744073709552000). -0 is read as 0. A Value keeps a repeated key, and get gives the first; the derived types refuse repeated and unknown keys. The derives take structs with named fields, enums of names and enums of structs, without type parameters. Types::check is for tests and covers only the schemas that the library writes. The library does no IO; the examples print to standard output."
     }
   }
 }
