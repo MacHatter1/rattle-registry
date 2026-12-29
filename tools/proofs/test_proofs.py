@@ -49,7 +49,7 @@ class Plan(unittest.TestCase):
 
 class Claims(unittest.TestCase):
     def test_counts_contracts_and_marks_outside_comments(self):
-        source = b"#![total]\n// ensures nothing\nfn f() ensures { true } {}\nfn g() requires { true } {}\n"
+        source = b'/* requires */ let a = "requires \\" ensures"; let c = \'"\'; let r = r#"ensures"#;\n' b"#![total]\n// ensures nothing\nfn f() ensures { true } {}\nfn g() requires { true } {}\n"
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w:gz") as tar:
             info = tarfile.TarInfo("x-1/src/lib.rt")

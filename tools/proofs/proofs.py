@@ -31,6 +31,8 @@ NAME = re.compile(r"[a-z]([a-z0-9._-]*[a-z0-9])?\Z")
 VERSION = re.compile(r"[A-Za-z0-9._+-]+\Z")
 CONTRACT = re.compile(rb"\b(ensures|requires)\b")
 MARK = re.compile(rb"#!\[\s*(total|never_panics|never_overflows)\b")
+# Comments, strings and characters, where the words above mean nothing.
+TEXT = re.compile(rb'''//[^\n]*|/\*.*?\*/|\bb?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])\'''', re.DOTALL)
 # What the scan knows that a proof takes for granted.
 HATCHES = ("hatch-axioms", "hatch-unproved", "hatch-proved-false", "hatch-ffi")
 CAPABILITIES = ("unsafe", "dialect")
@@ -103,13 +105,13 @@ def fetch(url):
 
 def claims(archive):
     """(contract clauses, crate marks) in the archive's Rattle files. Rust-dialect files carry none.
-    Comments are left out; tests are not told apart."""
+    Comments and strings are left out; tests are not told apart."""
     contracts, marks = 0, set()
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
         for member in tar:
             if not (member.isfile() and member.name.endswith(".rt") and member.size < MAX_ARCHIVE):
                 continue
-            text = b"\n".join(line.split(b"//")[0] for line in tar.extractfile(member).read().split(b"\n"))
+            text = TEXT.sub(b" ", tar.extractfile(member).read())
             contracts += len(CONTRACT.findall(text))
             marks.update(m.decode() for m in MARK.findall(text))
     return contracts, sorted(marks)
