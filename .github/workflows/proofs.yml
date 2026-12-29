@@ -137,11 +137,12 @@ jobs:
           sudo useradd --create-home builder
           mkdir /tmp/proof && chmod 755 /tmp/proof
           cp -a "$GITHUB_WORKSPACE" /tmp/proof/registry
-          cp -a "$RUNNER_TEMP/rattle/rattle" /tmp/proof/toolchain
-          cp -a "$RUNNER_TEMP/library-cache" /tmp/proof/cache
+          # The whole checkout: the toolchain links into the folders beside it. Moved, not copied, to save disk.
+          mv "$RUNNER_TEMP/rattle" /tmp/proof/source
+          mv "$RUNNER_TEMP/library-cache" /tmp/proof/cache
           chmod -R a+rX /tmp/proof
           sudo chown -R builder /tmp/proof/cache
-          python3 tools/proofs/proofs.py run "$SPEC" --root /tmp/proof/registry --toolchain /tmp/proof/toolchain \
+          python3 tools/proofs/proofs.py run "$SPEC" --root /tmp/proof/registry --toolchain /tmp/proof/source/rattle \
               --work /tmp/proof/work --disk-cache /tmp/proof/cache --build-user builder \
               --out "$RUNNER_TEMP/row.json" --run-url "$RUN_URL"
       - name: Stop whatever the build left running

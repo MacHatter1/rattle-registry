@@ -173,6 +173,10 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
 
     shutil.rmtree(work, ignore_errors=True)
     project(work, root, toolchain, name, version, disk_cache, user)
+    # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
+    code, _, errors = bazel(work, "build", "--nobuild", "@rattle//library/std", user=user)
+    if code != 0:
+        raise RuntimeError("the toolchain doesn't load here:\n" + "\n".join(errors.rstrip().split("\n")[-20:]))
     code, said, errors = bazel(work, "query", targets_query(name), timeout=600, user=user)
     targets = said.split() if code == 0 else []
     if code == 0 and targets:
