@@ -935,6 +935,25 @@ def main(out):
                              "claim-unsafe-undisclosed", "claim-dialect-undisclosed"],
                   "ci": True})
 
+    # 8e. A name of MODULE.bazel's own counts however it is used, and calls in several layouts.
+    f = base("fx_layout", "1.0.0")
+    f["MODULE.bazel"] += ('renamed = use_extension\nalso = use_repo_rule\nthird = register_toolchains\n'
+                          'fourth = register_execution_platforms\nA = B\nbazel_dep(name = "after_a_line", version = "1.0")\n')
+    f["BUILD.bazel"] += ('X = True\ngenrule(name = "g", outs = ["o"], cmd = "true > $@")\n'
+                         'A = B\ncc_deps = [":c"]\nC = D\nproved = False\n')
+    f["defs.bzl"] = 'Y = X\nunproved = ["t"]\nZ = 1\nrattle_logic(name = "l")\nW = V\naxioms = ["a.b"]\n'
+    f["split.bzl"] = ('def _impl(ctx):\n    ctx.actions\n        .run(executable = "x")\n    ctx.\n        run_shell(command = "x")\n'
+                      '    ctx.execute  # a comment\n        (["x"])\n    ctx\n        .download("u", "p")\n\n'
+                      'T = U\nrepository_rule  # a comment\n(implementation = _impl)\n')
+    cases.append({"name": "names in several layouts",
+                  "fixtures": [write("fx_layout", "1.0.0", tar_bytes("fx_layout-1.0.0", f))],
+                  "expect": ["build-extension-use:MODULE.bazel", "build-register-toolchains:MODULE.bazel",
+                             "build-dep-external:after_a_line", "build-genrule:BUILD.bazel", "build-cc-deps:BUILD.bazel",
+                             "hatch-proved-false:BUILD.bazel", "hatch-unproved:defs.bzl", "hatch-logic:defs.bzl",
+                             "hatch-axioms:defs.bzl", "build-actions-run:split.bzl", "build-run-shell:split.bzl",
+                             "build-execute:split.bzl", "build-download:split.bzl", "build-repository-rule:split.bzl"],
+                  "ci": True})
+
     # 8d. An artifact that is not there, and one that is not gzip.
     with open(os.path.join(out, "fx_notgz-1.0.0.tar.gz"), "wb") as fh:
         fh.write(tar_bytes("fx_notgz-1.0.0", base("fx_notgz", "1.0.0")))

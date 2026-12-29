@@ -192,6 +192,24 @@ pub fn squeeze(text: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `squeeze` for Starlark: two names stay a space apart.
+fn squeeze_code(text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut gap: bool = false;
+    for &c in text.iter() {
+        if ws(c) {
+            gap = true;
+        } else {
+            if gap && is_ident(c) && out.len() > 0 && is_ident(at(out.as_slice(), out.len() - 1)) {
+                out.push(32);
+            }
+            out.push(c);
+            gap = false;
+        }
+    }
+    out
+}
+
 /// Does `w` occur in `text` as a whole word (a maximal run of identifier bytes)?
 pub fn has_word(text: &[u8], w: &[u8]) -> bool {
     let mut cur: Vec<u8> = Vec::new();
@@ -1631,9 +1649,15 @@ pub fn has_long_line(data: &[u8]) -> bool {
 
 /// The rule names of the build-time calls found in comment-stripped Starlark.
 pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
-    let sq = squeeze(stripped);
+    let sq = squeeze_code(stripped);
     let s = sq.as_slice();
     let mut out: Vec<Vec<u8>> = Vec::new();
+    // What a MODULE.bazel reaches without loading it, so only by its name. The
+    // name alone counts, whatever it is called afterwards.
+    name(&mut out, stripped, "use_extension", "build-extension-use");
+    name(&mut out, stripped, "use_repo_rule", "build-extension-use");
+    name(&mut out, stripped, "register_toolchains", "build-register-toolchains");
+    name(&mut out, stripped, "register_execution_platforms", "build-register-toolchains");
     call(&mut out, s, "genrule(", 0, "build-genrule");
     call(&mut out, s, "sh_binary(", 0, "build-sh");
     call(&mut out, s, "sh_test(", 0, "build-sh");
@@ -1643,8 +1667,6 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
     call(&mut out, s, "execute(", 1, "build-execute");
     call(&mut out, s, "repository_rule(", 0, "build-repository-rule");
     call(&mut out, s, "module_extension(", 0, "build-module-extension");
-    call(&mut out, s, "use_extension(", 0, "build-extension-use");
-    call(&mut out, s, "use_repo_rule(", 0, "build-extension-use");
     call(&mut out, s, "download(", 1, "build-download");
     call(&mut out, s, "download_and_extract(", 1, "build-download");
     call(&mut out, s, "local_path_override(", 0, "build-local-path");
@@ -1655,8 +1677,6 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
     call(&mut out, s, "http_archive(", 0, "build-remote-source");
     call(&mut out, s, "http_file(", 0, "build-remote-source");
     call(&mut out, s, "git_repository(", 0, "build-remote-source");
-    call(&mut out, s, "register_toolchains(", 0, "build-register-toolchains");
-    call(&mut out, s, "register_execution_platforms(", 0, "build-register-toolchains");
     call(&mut out, s, "rattle_logic(", 0, "hatch-logic");
     call(&mut out, s, "cc_deps=", 0, "build-cc-deps");
     if list_value(s, "axioms=[") {
@@ -1673,6 +1693,12 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
 
 fn call(out: &mut Vec<Vec<u8>>, s: &[u8], needle: &str, rule: u8, id: &str) {
     if occurs_after(s, needle.as_bytes(), rule) {
+        insert(out, id.as_bytes());
+    }
+}
+
+fn name(out: &mut Vec<Vec<u8>>, stripped: &[u8], word: &str, id: &str) {
+    if has_word(stripped, word.as_bytes()) {
         insert(out, id.as_bytes());
     }
 }
@@ -1696,7 +1722,7 @@ fn list_value(s: &[u8], key: &str) -> bool {
 
 /// The names of every `bazel_dep(name = "...")`.
 pub fn bazel_deps(stripped: &[u8]) -> Vec<Vec<u8>> {
-    let sq = squeeze(stripped);
+    let sq = squeeze_code(stripped);
     let s = sq.as_slice();
     let needle = "bazel_dep(name=\"".as_bytes();
     let mut out: Vec<Vec<u8>> = Vec::new();
