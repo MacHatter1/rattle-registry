@@ -455,6 +455,15 @@ def subdirs(path):
     return sorted(names, key=lambda n: n.encode())
 
 
+# What a Rattle project already means by these names. A listed module of one would take its place without a word.
+RESERVED = (b"rattle", b"rattle_registry_tools", b"std", b"core")
+
+
+def reserved(name):
+    """Is it one of them, when case is ignored and each run of dots, hyphens or underscores counts as one underscore?"""
+    return re.sub(rb"[-_.]+", b"_", name.encode()).lower() in RESERVED
+
+
 def only_entry_files(path):
     """Does the folder of a version hold its two files and nothing else?"""
     try:
@@ -644,6 +653,8 @@ def main(argv):
     for module in modules:
         data = read(modules_dir + "/" + module + "/metadata.json")
         metadata = b""  # the metadata itself, once its versions could be read
+        if reserved(module):
+            report.fail(shown(module), "the name is reserved for what comes with Rattle and this registry itself: choose another")
         if data is None:
             report.fail(shown(module), "missing metadata.json")
             versions = None

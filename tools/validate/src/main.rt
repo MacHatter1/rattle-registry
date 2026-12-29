@@ -170,6 +170,32 @@ fn subdirs(path: &str) -> Vec<String> {
     names
 }
 
+/// Is it a name that a Rattle project already means something by (`rattle`,
+/// `rattle_registry_tools`, `std` or `core`)? Case is ignored, and each run of
+/// dots, hyphens or underscores counts as one underscore.
+fn reserved(name: &[u8]) -> bool {
+    let mut folded: Vec<u8> = Vec::new();
+    let mut joined = false;
+    let mut i: usize = 0;
+    while i < name.len() {
+        let b = name[i];
+        if b == b'-' || b == b'_' || b == b'.' {
+            if !joined {
+                folded.push(b'_');
+            }
+            joined = true;
+        } else {
+            folded.push(if b >= b'A' && b <= b'Z' { b.saturating_add(32) } else { b });
+            joined = false;
+        }
+        i += 1;
+    }
+    same_text(folded.as_slice(), "rattle")
+        || same_text(folded.as_slice(), "rattle_registry_tools")
+        || same_text(folded.as_slice(), "std")
+        || same_text(folded.as_slice(), "core")
+}
+
 /// Does the folder of a version hold its two files and nothing else? A name
 /// that is not text, or a folder that can't be listed, is something else.
 #[unconfined]
@@ -552,6 +578,9 @@ fn main() -> io::Result<ExitCode> {
         let meta_path = join(&join(modules_dir.as_str(), module.as_str()), "metadata.json");
         // The metadata itself, once its versions could be read.
         let mut metadata: Vec<u8> = Vec::new();
+        if reserved(module.as_bytes()) {
+            report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "the name is reserved for what comes with Rattle and this registry itself: choose another");
+        }
         let versions = match fs::read(meta_path.as_str()) {
             Ok(bytes) => match parse_versions(bytes.as_slice()) {
                 Some(v) => {
