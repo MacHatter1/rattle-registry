@@ -1167,9 +1167,8 @@ fn ends(s: &[u8], tail: &str) -> bool {
 
 const CODE: u8 = 0;
 const LINE: u8 = 1;
-const BLOCK: u8 = 2;
-const STR: u8 = 3;
-const TRIPLE: u8 = 4;
+const STR: u8 = 2;
+const TRIPLE: u8 = 3;
 
 /// Starlark or `.bazelrc` with `#` comments removed and strings kept whole.
 pub fn strip_hash(text: &[u8]) -> Vec<u8> {
@@ -1238,49 +1237,9 @@ pub fn strip_hash(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// AnTT with `--` line comments and nested `{- -}` block comments removed.
+/// AnTT with spaces in place of its comments, by the compiler's own rules.
 pub fn strip_antt(text: &[u8]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut mode: u8 = CODE;
-    let mut depth: usize = 0;
-    let mut i: usize = 0;
-    'bytes: while i < text.len() {
-        let c = at(text, i);
-        let d = at(text, i + 1);
-        let mut adv: usize = 1;
-        if mode == CODE {
-            if c == 123 && d == 45 {
-                mode = BLOCK;
-                depth = 1;
-                adv = 2;
-            } else if c == 45 && d == 45 {
-                mode = LINE;
-                adv = 2;
-            } else {
-                out.push(c);
-            }
-        } else if mode == LINE {
-            if c == 10 {
-                out.push(10);
-                mode = CODE;
-            }
-        } else {
-            if c == 123 && d == 45 {
-                depth = depth.saturating_add(1);
-                adv = 2;
-            } else if c == 45 && d == 125 {
-                depth = if depth > 0 { depth - 1 } else { 0 };
-                adv = 2;
-                if depth == 0 {
-                    mode = CODE;
-                }
-            } else if c == 10 {
-                out.push(10);
-            }
-        }
-        i = if adv <= text.len() - i { i + adv } else { text.len() };
-    }
-    out
+    syntax::antt_without_comments(text)
 }
 
 // ---------------------------------------------------------------------------
@@ -2190,19 +2149,16 @@ pub fn includes_other(toks: &Vec<Token>) -> bool {
     found
 }
 
-/// A `.bazelrc` with its lines joined at a closing backslash.
-fn joined_lines(data: &[u8]) -> Vec<u8> {
+/// `data` with every `needle` taken out, from the left.
+fn without(data: &[u8], needle: &str) -> Vec<u8> {
+    let gone = needle.as_bytes();
     let mut out: Vec<u8> = Vec::new();
     let mut i: usize = 0;
     'bytes: while i < data.len() {
-        let c = at(data, i);
-        let next = at(data, i.saturating_add(1));
-        if c == 92 && next == 10 {
-            i = i.saturating_add(2);
-        } else if c == 92 && next == 13 && at(data, i.saturating_add(2)) == 10 {
-            i = i.saturating_add(3);
+        if gone.len() > 0 && rest_of(data, i).starts_with(gone) {
+            i = i.saturating_add(gone.len());
         } else {
-            out.push(c);
+            out.push(at(data, i));
             i = i.saturating_add(1);
         }
     }
@@ -2212,7 +2168,8 @@ fn joined_lines(data: &[u8]) -> Vec<u8> {
 /// The words of each line of a `.bazelrc` as Bazel reads them, or more of
 /// them: only a whole line is taken as a comment.
 fn bazelrc_lines(data: &[u8]) -> Vec<Vec<Vec<u8>>> {
-    let text = joined_lines(data);
+    // Lines are joined at a closing backslash, as Bazel does it: CR LF first.
+    let text = without(without(data, "\\\r\n").as_slice(), "\\\n");
     let mut lines: Vec<Vec<Vec<u8>>> = Vec::new();
     let mut words: Vec<Vec<u8>> = Vec::new();
     let mut word: Vec<u8> = Vec::new();

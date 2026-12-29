@@ -1120,6 +1120,40 @@ def main(out):
         module = "fx_spelled_beside_%d" % i
         one(module, "code after %s, beside a source file" % how,
             dialect(module, {"src/lib.rs": "pub fn f() {}\n", "src/a.md": text}), [held("src/a.md", text)])
+    # A comment keeps the words around it apart: `.rs`, `.rt` and beside one.
+    joined = [("an unsafe function", "unsafe/**/fn f() {}\n", "cap-unsafe"),
+              ("an unsafe impl", "struct X;\nunsafe/**/impl Send for X {}\n", "cap-unsafe"),
+              ("a renamed Command", "use std::process::{Command/**/as C};\n", "cap-process")]
+    for i, (how, text, cap) in enumerate(joined):
+        for suffix in ("rs", "rt"):
+            module = "fx_joined_%s_%d" % (suffix, i)
+            files = {"MODULE.bazel": module_bazel(module, "1.0.0"), "BUILD.bazel": CLEAN_BUILD, "src/lib." + suffix: text}
+            catalog["modules"][module] = {"caveats": "Rust dialect."}
+            one(module, "%s with a comment for a space, in a .%s file" % (how, suffix), files, [cap])
+        module = "fx_joined_beside_%d" % i
+        one(module, "%s with a comment for a space, beside a source file" % how,
+            dialect(module, {"src/lib.rs": "pub fn f() {}\n", "src/a.md": text}), [held("src/a.md", text)])
+    for i, (how, text) in enumerate([("with a comment for a space", "axiom{- c -}lem : ⊤\n"),
+                                     ("after a string that looks like a comment", 'pub s = "{-"\naxiom lem : ⊤\n')]):
+        module = "fx_antt_%d" % i
+        f = base(module, "1.0.0")
+        f["proofs/Lib.antt"] = text
+        one(module, "an axiom " + how, f, ["hatch-axiom:proofs/Lib.antt"])
+
+    # Quotes that never close must not make the scan slow, and a file with
+    # many of them counts as not read.
+    lone = "pub fn f() {}\n" + '\\"' * 100000 + "\n"
+    one("fx_lone", "many quotes that never close, beside a source file",
+        dialect("fx_lone", {"src/lib.rs": "pub fn f() {}\n", "src/a.dat": lone}), [held("src/a.dat", lone)])
+    text = "pub fn f() {}\n" + "'\\" * 100000 + "\n"
+    f = base("fx_lone_source", "1.0.0")
+    f["src/lib.rt"] = text
+    one("fx_lone_source", "many quotes that never close, in a source file", f, [held("src/lib.rt", text)])
+    f = base("fx_lone_few", "1.0.0")
+    f["src/lib.rt"] = "pub fn f() {}\n" + '\\"' * 5 + "\n"
+    one("fx_lone_few", "a few quotes that never close stay quiet", f, [], [held("src/lib.rt", f["src/lib.rt"])],
+        **{"pass": True})
+
     for i, (how, lib) in enumerate([
             ("after a hash in a string", '#[cfg_attr(all(), doc = "#", path = "a.md")]\nmod a;\n'),
             ("that ends in a space", '#[path = "a.rs "]\nmod a;\n'),
@@ -1134,6 +1168,8 @@ def main(out):
             ("the command that asks for a version", "try-import-if-bazel-version >=8 %workspace%/flags.txt\n",
              "bazelrc-import"),
             ("a comment sign in the name", "import %workspace%/flags.txt#.bazelrc\n", "bazelrc-import"),
+            ("a word split over lines that end in two ways",
+             "im\\\\\r\n\nport %workspace%/flags.txt\n", "bazelrc-import"),
             ("a flag split over two lines", "common --regis\\\ntry=https://example.com\n", "bazelrc-registry"),
             ("a flag after an escaped comment sign", "common --x=\\# --registry=https://example.com\n",
              "bazelrc-registry")]):

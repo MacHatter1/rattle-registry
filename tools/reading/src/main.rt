@@ -1,6 +1,15 @@
 //! Made-up spellings, read by the scan and by the compiler's own lexer. It
-//! fails if the two divide one of them differently. It also prints one hash
-//! of what the scan makes of them all, which ../spellings.py must match.
+//! fails if the two divide one of them differently, or if what the scan makes
+//! of them all no longer has the count and hash below. ../spellings.py holds
+//! the Python copy to the same two numbers, so the two copies can't drift.
+
+const COUNT: u64 = 745160;
+const HASH: u64 = 17951568938492663387;
+
+/// What AnTT spellings are put together from.
+fn antt_fragments() -> Vec<&'static str> {
+    vec!["-", "{", "}", "\"", "\\", "b", "'", " ", "\n", "a", ".", "(", "@", "\u{ab}", "\u{bb}", "\u{2983}"]
+}
 
 /// What the spellings are put together from.
 fn fragments() -> Vec<&'static str> {
@@ -75,6 +84,25 @@ fn main() {
         }
         look(&mut seen, text.as_slice());
     }
+    // AnTT: the Rattle scan takes the compiler's own reading, so only the hash
+    // holds the Python copy to it.
+    let antt = antt_fragments();
+    let m = antt.len();
+    let mut total: usize = 1;
+    for length in 0..5usize {
+        for number in 0..total {
+            let mut text: Vec<u8> = Vec::new();
+            let mut rest = number;
+            for _ in 0..length {
+                put(&mut text, antt[rest % m]);
+                rest /= m;
+            }
+            seen.count += 1;
+            seen.hash = mix(seen.hash, registry_scan::strip_antt(text.as_slice()).as_slice());
+        }
+        total *= m;
+    }
     println!("{} spellings, {} read differently, hash {}", seen.count, seen.differ, seen.hash);
     assert!(seen.differ == 0);
+    assert!(seen.count == COUNT && seen.hash == HASH);
 }

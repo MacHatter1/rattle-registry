@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""The Python side of src/main.rt: the same made-up spellings, and the same hash of
-what tools/ci/scan.py makes of them.
+"""The Python side of src/main.rt: the same made-up spellings. What
+tools/ci/scan.py makes of them must have the count and hash written there.
 
     python3 -I tools/reading/spellings.py <repo-root>
 """
 
 import os
+import re
 import sys
 
 PARTS = ['"', "'", "\\", "#", "r", "b", "c", "/", "*", "!", "[", "a", "1", "e", "-", ".", " ", "\n", "\r", "\x0c",
          "\x0b", "é", "\ufeff", "_", "=", "{"]
+ANTT = ["-", "{", "}", '"', "\\", "b", "'", " ", "\n", "a", ".", "(", "@", "\u00ab", "\u00bb", "\u2983"]
 MASK = (1 << 64) - 1
+
+
+def written(root, name):
+    with open(os.path.join(root, "tools", "reading", "src", "main.rt"), encoding="utf-8") as f:
+        return int(re.search(r"^const %s: u64 = (\d+);$" % name, f.read(), re.M).group(1))
 
 
 def main(root):
@@ -52,7 +59,25 @@ def main(root):
             step()
             text.append(parts[(state >> 33) % n])
         look(b"".join(text))
+    antt = [p.encode() for p in ANTT]
+    m = len(antt)
+    total = 1
+    for length in range(5):
+        for number in range(total):
+            text = []
+            for _ in range(length):
+                text.append(antt[number % m])
+                number //= m
+            count += 1
+            for b in scan.strip_antt(b"".join(text)):
+                value = ((value ^ b) * 1099511628211) & MASK
+            value = ((value ^ 255) * 1099511628211) & MASK
+        total *= m
     print("%d spellings, hash %d" % (count, value))
+    want = (written(root, "COUNT"), written(root, "HASH"))
+    if (count, value) != want:
+        print("FAIL: tools/reading/src/main.rt has %d and %d" % want)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

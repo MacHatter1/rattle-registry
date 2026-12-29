@@ -13,7 +13,13 @@ const STRING: u8 = 2;
 const CHARACTER: u8 = 3;
 /// The `r#` of a raw name: code, but no part of the name.
 const MARK: u8 = 4;
-const OTHER: u8 = 5;
+/// A quote that never closes.
+const LONE: u8 = 5;
+const OTHER: u8 = 6;
+
+/// The compiler reads to the end of the file for each lone quote, so a file
+/// with more of them than this is not put to it, and counts as not read.
+const MOST_LONE: usize = 16;
 
 /// One piece of source. `open` and `close` are the quotes of a literal.
 #[derive(Clone, Copy)]
@@ -132,22 +138,25 @@ fn closing_quote(text: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// What the quote at `i` starts: its end, and the closing quote if it is a
-/// literal. A lifetime keeps its word, so that no prefix is read out of it.
-fn quoted(text: &[u8], i: usize) -> (usize, Option<usize>) {
+/// What the quote at `i` starts: its end, the closing quote if it is a literal,
+/// and whether a closing quote was looked for in vain. With `dead`, one of this
+/// kind already was, and nothing closes a later one either. A lifetime keeps
+/// its word, so that no prefix is read out of it.
+fn quoted(text: &[u8], i: usize, dead: bool) -> (usize, Option<usize>, bool) {
     let quote = at(text, i);
     let first = at(text, i.saturating_add(1));
     let after = i.saturating_add(1).saturating_add(char_len(first));
     if quote == 34 || first == 92 || at(text, after) == quote {
-        return match closing_quote(text, i) {
-            Some(close) => (close.saturating_add(1), Some(close)),
-            None => (i.saturating_add(1), None),
+        let found = if dead { None } else { closing_quote(text, i) };
+        return match found {
+            Some(close) => (close.saturating_add(1), Some(close), false),
+            None => (i.saturating_add(1), None, true),
         };
     }
     if word_byte(first) {
-        (word_end(text, i.saturating_add(1)), None)
+        (word_end(text, i.saturating_add(1)), None, false)
     } else {
-        (i.saturating_add(1), None)
+        (i.saturating_add(1), None, false)
     }
 }
 
@@ -197,8 +206,9 @@ fn literal(kind: u8, start: usize, end: usize, open: usize, close: usize) -> Pie
     Piece { kind: kind, start: start, end: end, open: open, close: close }
 }
 
-/// The piece of source at `i`.
-fn piece(text: &[u8], i: usize) -> Piece {
+/// The piece of source at `i`. `dead_double` and `dead_single`: a lone `"` or
+/// `'` came before it.
+fn piece(text: &[u8], i: usize, dead_double: bool, dead_single: bool) -> Piece {
     let c = at(text, i);
     let next = i.saturating_add(1);
     let d = at(text, next);
@@ -220,10 +230,10 @@ fn piece(text: &[u8], i: usize) -> Piece {
         };
     }
     if quote_byte(c) {
-        let (end, close) = quoted(text, i);
+        let (end, close, lone) = quoted(text, i, if c == 34 { dead_double } else { dead_single });
         return match close {
             Some(close) => literal(if c == 34 { STRING } else { CHARACTER }, i, end, i, close),
-            None => made(OTHER, i, end),
+            None => made(if lone { LONE } else { OTHER }, i, end),
         };
     }
     if ascii_digit(c) {
@@ -247,7 +257,7 @@ fn piece(text: &[u8], i: usize) -> Piece {
         let byte_literal = c == 98 && quote_byte(d)
             && !(d == 39 && word_byte(e) && at(text, i.saturating_add(3)) != 39);
         if byte_literal || (c == 99 && d == 34) {
-            let (end, close) = quoted(text, next);
+            let (end, close, _) = quoted(text, next, if d == 34 { dead_double } else { dead_single });
             return match close {
                 Some(close) => literal(if d == 34 { STRING } else { CHARACTER }, i, end, next, close),
                 None => made(OTHER, i, next),
@@ -269,8 +279,8 @@ fn preamble(text: &[u8]) -> usize {
         return start;
     }
     let mut i: usize = start.saturating_add(2);
-    'trivia: while i < text.len() && trivial(piece(text, i).kind) {
-        let end = piece(text, i).end;
+    'trivia: while i < text.len() && trivial(piece(text, i, false, false).kind) {
+        let end = piece(text, i, false, false).end;
         i = if end > i { end } else { i.saturating_add(1) };
     }
     if at(text, i) == 91 {
@@ -285,8 +295,17 @@ fn preamble(text: &[u8]) -> usize {
 fn pieces(text: &[u8]) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
     let mut i: usize = preamble(text);
+    let mut dead_double = false;
+    let mut dead_single = false;
     'pieces: while i < text.len() {
-        let p = piece(text, i);
+        let p = piece(text, i, dead_double, dead_single);
+        if p.kind == LONE {
+            if at(text, i) == 34 {
+                dead_double = true;
+            } else {
+                dead_single = true;
+            }
+        }
         out.push(p);
         i = if p.end > i { p.end } else { i.saturating_add(1) };
     }
@@ -299,6 +318,8 @@ pub fn strip_rust(text: &[u8], keep: bool) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     for p in pieces(text).iter() {
         if p.kind == COMMENT {
+            // A comment keeps the words around it apart, as it does for the compiler.
+            out.push(32);
             for &c in sub(text, p.start, p.end).iter() {
                 if c == 10 {
                     out.push(10);
@@ -417,7 +438,18 @@ fn compiler_classes(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Does the compiler's lexer find the same comments and literals in `text`?
+fn few_lone(text: &[u8]) -> bool {
+    let mut lone: usize = 0;
+    for p in pieces(text).iter() {
+        if p.kind == LONE {
+            lone = lone.saturating_add(1);
+        }
+    }
+    lone <= MOST_LONE
+}
+
+/// Does the compiler's lexer find the same comments and literals in `text`,
+/// and can it be asked?
 pub fn reads_as_compiler(text: &[u8]) -> bool {
-    same(our_classes(text).as_slice(), compiler_classes(text).as_slice())
+    few_lone(text) && same(our_classes(text).as_slice(), compiler_classes(text).as_slice())
 }

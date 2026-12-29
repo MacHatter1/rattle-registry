@@ -78,12 +78,6 @@ strip_hash = record {
   bytes-measure = λ now. length now.text - now.i;
 }
 
-abbrev pub strip_antt : given.strip_antt-given
-strip_antt = record {
-  bytes = λ now. now.i ≤ length now.text.now;
-  bytes-measure = λ now. length now.text - now.i;
-}
-
 abbrev pub other_path_attr : given.other_path_attr-given
 other_path_attr = record {
   scan = λ now. ⊤;
@@ -156,8 +150,8 @@ lex-compiler_classes = record {
   tokens-measure = λ now. length now.text - now.i;
 }
 
-abbrev pub joined_lines : given.joined_lines-given
-joined_lines = record {
+abbrev pub without : given.without-given
+without = record {
   bytes = λ now. ⊤;
   bytes-measure = λ now. length now.data - now.i;
 }
