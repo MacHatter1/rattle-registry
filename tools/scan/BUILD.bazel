@@ -6,7 +6,10 @@ load("@rattle//tests:defs.bzl", "errors_test")
 # tools/ci/scan.py is the toolchain-free subset CI runs; this is authoritative.
 rattle_library(
     name = "registry_scan",
+    # The compiler's syntax library is proved in this logic, so its users are.
+    logic = "@rattle//compiler:front_logic",
     deps = [
+        "@rattle//compiler/syntax",
         "@rattle//library/std",
         "@rattle_crypto//:rattle_crypto",
         "@rattle_gzip//:rattle_gzip",

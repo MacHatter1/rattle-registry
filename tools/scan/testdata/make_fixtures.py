@@ -1102,6 +1102,46 @@ def main(out):
         found = ["include-macro:src/lib.rs"]
         one(module, "include! " + how, dialect(module, {"src/lib.rs": lib}), found if hit else ["cap-dialect"], [] if hit else found)
 
+    # Spellings that the compiler reads one way and a careless reader another:
+    # what follows each of them is code, in a `.rs` file and beside one.
+    spellings = {"an escaped quote": "fn a() { let _ = ['\\'','\"']; }\n" + use,
+                 "a form feed": "use std\x0c::net::TcpStream;\n",
+                 "a first line for the shell": "#!/usr/bin/env \"x\n" + use,
+                 "the same after a byte order mark": "\ufeff#!x /*\n" + use,
+                 "a raw C string": 'fn a() { let _ = cr"\\"; }\n' + use,
+                 "a raw letter after a lifetime": 'fn f(x: &\'r"x\\"") {}\n' + use,
+                 "a raw letter inside a number": '1e-r"a\\"b";\n' + use,
+                 "a comment that never closes": "/* src/*\n" + use}
+    for i, (how, text) in enumerate(spellings.items()):
+        module = "fx_spelled_%d" % i
+        files = {"MODULE.bazel": module_bazel(module, "1.0.0"), "BUILD.bazel": CLEAN_BUILD, "src/lib.rs": text}
+        catalog["modules"][module] = {"caveats": "Rust dialect."}
+        one(module, "code after " + how, files, ["cap-net"])
+        module = "fx_spelled_beside_%d" % i
+        one(module, "code after %s, beside a source file" % how,
+            dialect(module, {"src/lib.rs": "pub fn f() {}\n", "src/a.md": text}), [held("src/a.md", text)])
+    for i, (how, lib) in enumerate([
+            ("after a hash in a string", '#[cfg_attr(all(), doc = "#", path = "a.md")]\nmod a;\n'),
+            ("that ends in a space", '#[path = "a.rs "]\nmod a;\n'),
+            ("with a quote in a raw string", '#[path = r#"a.rs".md"#]\nmod a;\n'),
+            ("after a form feed", '#[path\x0c= "a.md"]\nmod a;\n')]):
+        module = "fx_path_odd_%d" % i
+        one(module, "a module's path " + how, dialect(module, {"src/lib.rs": lib}), ["path-attr:src/lib.rs"])
+
+    for i, (how, rc, found) in enumerate([
+            ("a word split over two lines", "im\\\nport %workspace%/flags.txt\n", "bazelrc-import"),
+            ("a quoted command", '"import" %workspace%/flags.txt\n', "bazelrc-import"),
+            ("the command that asks for a version", "try-import-if-bazel-version >=8 %workspace%/flags.txt\n",
+             "bazelrc-import"),
+            ("a comment sign in the name", "import %workspace%/flags.txt#.bazelrc\n", "bazelrc-import"),
+            ("a flag split over two lines", "common --regis\\\ntry=https://example.com\n", "bazelrc-registry"),
+            ("a flag after an escaped comment sign", "common --x=\\# --registry=https://example.com\n",
+             "bazelrc-registry")]):
+        module = "fx_rc_%d" % i
+        f = base(module, "1.0.0")
+        f[".bazelrc"] = rc
+        one(module, "a .bazelrc with " + how, f, [found + ":.bazelrc"])
+
     f = base("fx_rcimport", "1.0.0")
     f[".bazelrc"] = "import %workspace%/flags.txt\n"
     f["tools/.bazelrc"] = "try-import %workspace%/user.bazelrc\n# import other.txt\n"

@@ -1,0 +1,80 @@
+//! Made-up spellings, read by the scan and by the compiler's own lexer. It
+//! fails if the two divide one of them differently. It also prints one hash
+//! of what the scan makes of them all, which ../spellings.py must match.
+
+/// What the spellings are put together from.
+fn fragments() -> Vec<&'static str> {
+    vec![
+        "\"", "'", "\\", "#", "r", "b", "c", "/", "*", "!", "[", "a", "1", "e", "-", ".", " ", "\n", "\r", "\x0c",
+        "\x0b", "é", "\u{feff}", "_", "=", "{",
+    ]
+}
+
+fn mix(hash: u64, bytes: &[u8]) -> u64 {
+    let mut h = hash;
+    for &b in bytes.iter() {
+        h = (h ^ u64::from(b)).wrapping_mul(1099511628211);
+    }
+    (h ^ 255).wrapping_mul(1099511628211)
+}
+
+#[derive(Drop)]
+struct Seen {
+    count: u64,
+    differ: u64,
+    hash: u64,
+}
+
+#[unconfined]
+fn look(seen: &mut Seen, text: &[u8]) {
+    seen.count += 1;
+    if !registry_scan::reads_as_compiler(text) {
+        if seen.differ < 10 {
+            println!("differs: {:?}", std::str::from_utf8(text));
+        }
+        seen.differ += 1;
+    }
+    seen.hash = mix(seen.hash, registry_scan::strip_rust(text, false).as_slice());
+    seen.hash = mix(seen.hash, registry_scan::strip_rust(text, true).as_slice());
+}
+
+fn put(out: &mut Vec<u8>, part: &str) {
+    for &b in part.as_bytes().iter() {
+        out.push(b);
+    }
+}
+
+#[unconfined]
+fn main() {
+    let parts = fragments();
+    let n = parts.len();
+    let mut seen = Seen { count: 0, differ: 0, hash: 14695981039346656037 };
+    // Every string of up to four fragments.
+    let mut total: usize = 1;
+    for length in 0..5usize {
+        for number in 0..total {
+            let mut text: Vec<u8> = Vec::new();
+            let mut rest = number;
+            for _ in 0..length {
+                put(&mut text, parts[rest % n]);
+                rest /= n;
+            }
+            look(&mut seen, text.as_slice());
+        }
+        total *= n;
+    }
+    // Longer ones, the same on every run.
+    let mut state: u64 = 2026;
+    for _ in 0..200000u32 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let length = 5 + ((state >> 40) % 24) as usize;
+        let mut text: Vec<u8> = Vec::new();
+        for _ in 0..length {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            put(&mut text, parts[((state >> 33) % n as u64) as usize]);
+        }
+        look(&mut seen, text.as_slice());
+    }
+    println!("{} spellings, {} read differently, hash {}", seen.count, seen.differ, seen.hash);
+    assert!(seen.differ == 0);
+}
