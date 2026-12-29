@@ -2439,7 +2439,7 @@
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-unsafe",
-      "reason": "ffi/src/lib.rt (#[unsafe(no_mangle)] exports) and framework/ironwire-core/src/{lib,lifecycle,raw,routes,write}.rs (unsafe calls through raw.rs into the shared library, passing slices' pointer and length). None is in an @ironwire library target that Bazel builds: framework/ironwire-core, ironwire-data and ironwire-web are Cargo library crates, which no BUILD file builds. Disclosed in catalog caveats."
+      "reason": "ffi/src/lib.rt (#[unsafe(no_mangle)] exports) and framework/ironwire-core/src/{lib,lifecycle,raw,routes,write}.rs (unsafe calls through raw.rs into the shared library, passing slices' pointer and length). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
@@ -2451,7 +2451,7 @@
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-net",
-      "reason": "server/src/main.rt and events.rt (TcpListener/TcpStream: the experimental server), framework/ironwire-web/src/{server,connection,config,extract}.rs (tokio TcpListener, socket addresses) and bench/rust/src/bin/{conform,fuzz,load}.rs (clients that send requests to a server under test). None is in an @ironwire library target that Bazel builds: framework/ironwire-core, ironwire-data and ironwire-web are Cargo library crates, which no BUILD file builds. Disclosed in catalog caveats."
+      "reason": "server/src/main.rt and events.rt (TcpListener/TcpStream: the experimental server), framework/ironwire-web/src/{server,connection,config,extract}.rs (tokio TcpListener, socket addresses) and bench/rust/src/bin/{conform,fuzz,load}.rs (clients that send requests to a server under test). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
@@ -2463,13 +2463,13 @@
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-fs",
-      "reason": "server/src/main.rt (std::fs: reads its config file and serves static files behind the proven paths check) and server/src/events.rt (std::os::fd::AsRawFd, the socket fds it registers with epoll), ffi/native/src/main.rt and bench/rattle/src/main.rt (read input files), bench/rust/src/main.rs (reads inputs), framework/ironwire-core/build.rs (copies the prebuilt libironwire_core.so into OUT_DIR). None is in an @ironwire library target that Bazel builds: framework/ironwire-core, ironwire-data and ironwire-web are Cargo library crates, which no BUILD file builds. Disclosed in catalog caveats."
+      "reason": "server/src/main.rt (std::fs: reads its config file and serves static files behind the proven paths check) and server/src/events.rt (std::os::fd::AsRawFd, the socket fds it registers with epoll), ffi/native/src/main.rt and bench/rattle/src/main.rt (read input files), bench/rust/src/main.rs (reads inputs), framework/ironwire-core/build.rs (copies the prebuilt libironwire_core.so into OUT_DIR). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-env",
-      "reason": "std::env in server/src/main.rt (arguments), ffi/native and bench/rattle main.rt (arguments), bench/rust (arguments), framework/ironwire-core/build.rs (IRONWIRE_CORE_LIB_DIR, OUT_DIR), framework/ironwire-data/src/{config,testing}.rs and ironwire-web/src/{config,logging}.rs (configuration variables, TEST_DATABASE_URL, LOG_FORMAT). None is in an @ironwire library target that Bazel builds: framework/ironwire-core, ironwire-data and ironwire-web are Cargo library crates, which no BUILD file builds. Disclosed in catalog caveats."
+      "reason": "std::env in server/src/main.rt (arguments), ffi/native and bench/rattle main.rt (arguments), bench/rust (arguments), framework/ironwire-core/build.rs (IRONWIRE_CORE_LIB_DIR, OUT_DIR), framework/ironwire-data/src/{config,testing}.rs and ironwire-web/src/{config,logging}.rs (configuration variables, TEST_DATABASE_URL, LOG_FORMAT). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
