@@ -1,9 +1,13 @@
+import io
 import os
+import tarfile
+import tempfile
 import unittest
 from unittest import mock
 
 import droplet_check as dc
 import hosted
+import remote
 
 SHA = "a" * 40
 
@@ -75,11 +79,17 @@ class MainsTools(unittest.TestCase):
         self.assertFalse(out["compare_main"])
         self.assertTrue(seen["branch_tools"])
 
+    def test_the_label_stays_where_the_tools_are_mains(self):
+        plan, _ = hosted.mains_tools(dc.plan_pr)
+        out = plan(self.pr(True), ["modules/a/metadata.json"], "b" * 40, "mains", "mains")
+        self.assertIn("the same as main's", out["tools_label"])
+        self.assertEqual(out["tools_sha"], "b" * 40)
+
     def test_the_same_tools_plan_as_on_the_droplet(self):
         plan, seen = hosted.mains_tools(dc.plan_pr)
         out = plan(self.pr(True), ["modules/a/metadata.json"], "b" * 40, "mains", "mains")
         there = dc.plan_pr(self.pr(True), ["modules/a/metadata.json"], "b" * 40, "mains", "mains")
-        self.assertEqual(dict(out, tools_sha=None, tools_label=None), dict(there, tools_sha=None, tools_label=None))
+        self.assertEqual(dict(out, tools_sha=None), dict(there, tools_sha=None))
         self.assertFalse(seen["branch_tools"])
 
     def test_a_fork_plans_as_on_the_droplet(self):
@@ -89,16 +99,87 @@ class MainsTools(unittest.TestCase):
         self.assertFalse(seen["branch_tools"])
 
 
+def line(n):
+    return 'HOSTED-CHECK-RESULT {"target": "main", "sha": "a", "n": %d}' % n
+
+
 class Rows(unittest.TestCase):
     def test_reads_the_last_row_of_each_revision_from_a_log(self):
-        log = ('2026 HOSTED-CHECK-RESULT {"target": "main", "sha": "a", "n": 1}\nother\n'
-               'HOSTED-CHECK-RESULT {"target": "main", "sha": "a", "n": 2}\n')
+        log = "%s\nother\n%s\n" % (line(1), line(2))
         self.assertEqual(hosted.rows_of(log), [{"target": "main", "sha": "a", "n": 2}])
+
+    def test_reads_a_log_as_gh_gives_it(self):
+        log = "Check beside the droplet\tUNKNOWN STEP\t2026-12-29T09:00:00.1234567Z %s\r\n" % line(1)
+        self.assertEqual(len(hosted.rows_of(log)), 1)
+
+    def test_submitted_text_adds_no_row_and_no_command(self):
+        forged = line(9)
+        for text in (forged, "a\n" + forged, "a\r" + forged, "a\u2028" + forged, "x\ty\t" + forged,
+                     "x\ty\t2026-12-29T09:00:00Z " + forged, "::error::x", "HOSTED-CHECK-RESULT {"):
+            out = hosted.quoted(text)
+            self.assertTrue(all(row.startswith("| ") for row in out.split("\n")), out)
+            for prefix in ("", "job\tstep\t2026-12-29T09:00:00.1Z ", "2026-12-29T09:00:00.1Z "):
+                log = "\n".join(prefix + row for row in out.split("\n"))
+                self.assertEqual(hosted.rows_of(log), [], log)
 
     def test_no_verdict_yet_is_no_difference(self):
         self.assertIsNone(hosted.verdict_of("success", "x", None))
         self.assertTrue(hosted.verdict_of("success", "x", ("success", "x")))
         self.assertFalse(hosted.verdict_of("success", "x", ("failure", "x")))
+
+
+class Names(unittest.TestCase):
+    def test_a_taken_name_is_heard(self):
+        class Fake:
+            def check_names(self, target, sha, added, prev):
+                return "failure" if dc.name_conflict_report(sha, []) else None
+
+        checker, said, real = Fake(), {}, dc.name_conflict_report
+        with mock.patch.object(dc, "name_conflict_report", lambda sha, conflicts: "REPORT"):
+            hosted.names_heard(checker, said)
+            self.assertEqual(checker.check_names("pr/1", SHA, [], None), "failure")
+        self.assertEqual((said["desc"], said["body"]), (dc.BCR_CONFLICT, "REPORT"))
+        self.assertIs(dc.name_conflict_report, real)
+
+
+class Built(unittest.TestCase):
+    def test_wants_the_binary(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.assertFalse(hosted.built(work, "k"))
+            os.makedirs(os.path.join(work, "check", "bin", "k"))
+            open(os.path.join(work, "check", "bin", "k", "validate"), "w").close()
+            self.assertTrue(hosted.built(work, "k"))
+
+
+class Build(unittest.TestCase):
+    def test_puts_the_validator_where_a_check_looks_and_sets_bazel_no_time(self):
+        timeouts = []
+
+        def bazel(cmd, cwd=None, env=None, timeout=1800):
+            timeouts.append(timeout)
+            out = os.path.join(cwd, "bazel-bin", "tools", "validate")
+            os.makedirs(out)
+            open(os.path.join(out, "validate"), "w").close()
+            return 0, ""
+
+        class Mirror:
+            def tools_key(self, sha):
+                return "k"
+
+            def archive(self, sha):
+                out = io.BytesIO()
+                with tarfile.open(fileobj=out, mode="w:gz"):
+                    pass
+                return out.getvalue()
+
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ), \
+                mock.patch.object(remote, "BASE", os.path.join(work, "check")), \
+                mock.patch.object(remote, "OUTPUT_BASES", os.path.join(work, "check", "output")), \
+                mock.patch.object(remote, "sh", bazel), mock.patch("builtins.print"):
+            self.assertTrue(hosted.build(work, "/toolchain", Mirror(), SHA))
+            self.assertTrue(hosted.built(work, "k"))
+            self.assertIs(remote.sh, bazel)
+        self.assertEqual(timeouts, [None])
 
 
 class Table(unittest.TestCase):

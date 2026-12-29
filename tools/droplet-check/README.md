@@ -584,7 +584,7 @@ Bazel build, which are exercised by real runs only.
 
 `hosted.py` runs the same check on the machine it is started on: the planning, the data-level merge, `remote.py` and the
 verdict are the same code. `.github/workflows/hosted-check.yml` runs it after every `validate` run, from `main`'s copy of
-that file, with reading rights only. It writes to the run's summary and log and nowhere else, so the droplet's status
+that file, with reading rights only; `hosted-validator.yml` builds `main`'s validator for it. It writes to the run's summary and log and nowhere else, so the droplet's status
 stays the one that counts.
 
 It builds `main`'s tools alone. The droplet runs the tools of an owner's branch that changes them; such a revision is

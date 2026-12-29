@@ -2,8 +2,8 @@
 # the run's summary and log, and writes nothing to the repository: no status, no comment.
 #
 # It runs main's copy of this file (workflow_run after `validate`, or by hand), never a pull request's, and builds
-# main's tools alone: what a pull request brings is only ever data. The first job builds the validator and keeps it in
-# the cache, and sees no submitted file. The second reads submitted data, only restores, and saves nothing.
+# main's tools alone: what a pull request brings is only ever data. It reads submitted data, only restores caches and
+# saves none. `hosted validator` builds the validator and keeps it in the cache.
 name: hosted check
 
 on:
@@ -25,59 +25,12 @@ env:
   BAZEL_SHA256: f7d70d1e2a3d34957b5dfe9c6af5951d86067c3ae0da424bbd8418c01fad7685
 
 jobs:
-  validator:
-    name: Build main's validator
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    concurrency:
-      group: hosted-check-validator
-      cancel-in-progress: false
-    outputs:
-      key: ${{ steps.tools.outputs.key }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Key of main's tools
-        id: tools
-        run: echo "key=$(python3 tools/droplet-check/hosted.py --key)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: built
-        with:
-          path: ${{ runner.temp }}/hosted-check/check/bin
-          key: validator-${{ env.RATTLE_CACHE_KEY }}-${{ steps.tools.outputs.key }}
-          lookup-only: true
-      - name: Pinned Rattle source
-        if: steps.built.outputs.cache-hit != 'true'
-        run: bash tools/ci/rattle.sh source
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: steps.built.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/rattle/rattle/build/rattle
-          key: ${{ env.RATTLE_CACHE_KEY }}
-          fail-on-cache-miss: true
-      - name: Verified compiler and pinned Bazel
-        if: steps.built.outputs.cache-hit != 'true'
-        run: |
-          bash tools/ci/rattle.sh verify
-          curl -fsSL "https://releases.bazel.build/$BAZEL_VERSION/release/bazel-$BAZEL_VERSION-linux-x86_64" -o "$RUNNER_TEMP/bazel"
-          echo "$BAZEL_SHA256  $RUNNER_TEMP/bazel" | sha256sum --check --status
-          sudo install -m 0755 "$RUNNER_TEMP/bazel" /usr/local/bin/bazel
-      - name: Build it
-        if: steps.built.outputs.cache-hit != 'true'
-        run: python3 tools/droplet-check/hosted.py --build
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: steps.built.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/hosted-check/check/bin
-          key: validator-${{ env.RATTLE_CACHE_KEY }}-${{ steps.tools.outputs.key }}
-
   check:
     name: Check beside the droplet
-    needs: validator
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # A replay onto an older main builds that main's validator first.
+    timeout-minutes: 355
     concurrency:
       group: hosted-check-${{ github.event.workflow_run.head_sha || github.run_id }}
       cancel-in-progress: false
@@ -92,10 +45,13 @@ jobs:
           path: ${{ runner.temp }}/rattle/rattle/build/rattle
           key: ${{ env.RATTLE_CACHE_KEY }}
           fail-on-cache-miss: true
+      - name: Key of main's tools
+        id: tools
+        run: echo "key=$(python3 tools/droplet-check/hosted.py --key "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/hosted-check/check/bin
-          key: validator-${{ env.RATTLE_CACHE_KEY }}-${{ needs.validator.outputs.key }}
+          key: validator-${{ env.RATTLE_CACHE_KEY }}-${{ steps.tools.outputs.key }}
       - name: Verified compiler and pinned Bazel
         run: |
           bash tools/ci/rattle.sh verify
@@ -113,4 +69,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGETS: ${{ inputs.targets }}
-        run: python3 tools/droplet-check/hosted.py "$TARGETS"
+        run: python3 tools/droplet-check/hosted.py --build-missing "$TARGETS"

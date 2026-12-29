@@ -10,9 +10,12 @@ of an owner's branch that changes them; such a revision is shown, and not compar
 
     hosted.py TARGET...          check `main:SHA` or `pr/N`
     hosted.py --event FILE       check what a finished `validate` run was about
-    hosted.py --key              print the key of main's tools
-    hosted.py --build            build main's validator, ahead of any check, where no submitted file is
+    hosted.py --key SHA          print the key of the tools of this commit of main
+    hosted.py --build SHA        build that commit's validator, ahead of any check, where no submitted file is
     hosted.py --compare FILE     read the rows from a run's log, and ask what the droplet says by now
+
+A check needs the validator built. With --build-missing it builds what it needs itself, before it reads anything
+submitted; without, it stops.
 
 A merged pull request is replayed onto what main was then. --work and --toolchain say where to keep things.
 """
@@ -21,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -28,6 +32,9 @@ import sys
 import droplet_check as dc
 
 SUMMARY_LIMIT = 900_000  # GitHub takes a mebibyte for one step's summary
+MARK = "HOSTED-CHECK-RESULT "
+# A row in a log: at the start of the line, or behind what `gh run view --log` puts there (job, step, time).
+ROW = re.compile(r"(?:[^\t|]+\t[^\t|]*\t(?=\ufeff?\d{4}-))?(?:\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z )?" + MARK + r"(\{.*\})\s*$")
 
 
 class Here:
@@ -115,20 +122,47 @@ def droplet_comment(gh, number, sha):
 
 
 def mains_tools(plan_pr):
-    """plan_pr, but with main's tools whoever's pull request it is. `seen["branch_tools"]` says afterwards whether the
-    droplet would have built the branch's own."""
+    """plan_pr, but building main's tools whoever's pull request it is. `seen["branch_tools"]` says afterwards whether
+    the droplet would have built the branch's own."""
     seen = {"branch_tools": False}
 
     def plan(pr, paths, main_sha, main_key, pr_key):
         out = plan_pr(pr, paths, main_sha, main_key, main_key)
         seen["branch_tools"] = dc.is_owner_pr(pr) and pr_key != main_key
         if out["trust"] == "owner":
-            out.update(tools_sha=main_sha, tools_label="main's")
+            out["tools_sha"] = main_sha  # in no report of a merge, so the bytes stay the droplet's
             if seen["branch_tools"]:
+                out["tools_label"] = "main's"
                 out["notes"].insert(0, "This pull request changes the validator. Those changes were **not run** here.")
         return out
 
     return plan, seen
+
+
+def names_heard(checker, said):
+    """A name that the Bazel Central Registry has ends a check before there is any report to hear."""
+    check_names, report = checker.check_names, dc.name_conflict_report
+
+    def conflict_report(sha, conflicts):
+        said["names"] = report(sha, conflicts)
+        return said["names"]
+
+    def names(target, sha, added, prev):
+        said.pop("names", None)
+        state = check_names(target, sha, added, prev)
+        if state is not None:
+            body = said.get("names")
+            said.update(desc=dc.BCR_CONFLICT if body else dc.BCR_UNAVAILABLE, body=body)
+        return state
+
+    dc.name_conflict_report = conflict_report
+    checker.check_names = names
+
+
+def quoted(text):
+    """A message with every line marked as one. It may hold submitted text, which must pass neither for a row nor for a
+    command to the runner."""
+    return "\n".join("| " + line for line in str(text).splitlines() or [""])
 
 
 def named_base(comment, mirror):
@@ -170,7 +204,12 @@ def ask_droplet(row, gh):
     return row
 
 
-def check(checker, gh, mirror, target, said, seen):
+def built(work, key):
+    """Is the validator of these tools where remote.py looks for it?"""
+    return os.path.isfile(os.path.join(work, "check", "bin", key, "validate"))
+
+
+def check(checker, gh, mirror, target, said, seen, need):
     """Check one target. Returns a row for the table."""
     kind, value = target
     if kind == "main":
@@ -188,9 +227,12 @@ def check(checker, gh, mirror, target, said, seen):
         if onto is None:
             onto = mirror.rev("refs/heads/main")
         name = "pr/%d" % value
+    need(onto)
     said.clear()
     seen["branch_tools"] = False
     state = checker.check(name, item, onto, force=True)
+    if state is None:
+        raise RuntimeError("not checked: the head moved")
     body = said.get("body")
     row = {"target": name, "sha": sha, "onto": onto, "here": [state, said.get("desc")],
            "branch_tools": seen["branch_tools"], "report_sha256": fingerprint(body) if body else None}
@@ -212,19 +254,24 @@ def table(rows):
 def rows_of(text):
     """The rows in a log, the last one for each target and revision."""
     out = {}
-    for line in text.splitlines():
-        _, found, rest = line.partition("HOSTED-CHECK-RESULT ")
+    for line in text.split("\n"):
+        found = ROW.match(line)
         if found:
-            row = json.loads(rest)
+            row = json.loads(found.group(1))
             out[(row["target"], row["sha"])] = row
     return list(out.values())
 
 
-def build_mains(work, toolchain, mirror):
-    """Build main's validator where remote.py looks for it, so that the check finds it built. A first build proves what
-    it depends on and can take far longer than remote.py allows one."""
+def on_main(mirror, sha):
     mirror.fetch({})
-    sha = mirror.rev("refs/heads/main")
+    if not (re.fullmatch(r"[0-9a-f]{40}", sha) and mirror.on_main(sha)):
+        raise ValueError("not a commit of main")  # its tools would be built
+    return sha
+
+
+def build(work, toolchain, mirror, sha):
+    """Build the validator of a commit of main where remote.py looks for it, so that a check finds it built. A first
+    build proves what it depends on and can take far longer than remote.py allows one."""
     key = mirror.tools_key(sha)
     os.environ.update(Here(work, toolchain).environment())  # remote reads its folders when imported
     import remote
@@ -234,18 +281,22 @@ def build_mains(work, toolchain, mirror):
         return run(cmd, cwd=cwd, env=env, timeout=None if cmd[0] == "bazel" else timeout)
 
     remote.sh = untimed
-    got = remote.build(mirror.archive(sha), key, os.path.join(remote.BASE, "src-main"),
-                       os.path.join(remote.OUTPUT_BASES, "registry-check"))
-    print(got["log"] or "validator of main %s ready (%s)" % (sha[:7], key))
-    return 0 if got["ok"] else 1
+    try:
+        got = remote.build(mirror.archive(sha), key, os.path.join(remote.BASE, "src-main"),
+                           os.path.join(remote.OUTPUT_BASES, "registry-check"))
+    finally:
+        remote.sh = run
+    print(quoted(got["log"] or "validator of main %s ready (%s)" % (sha[:7], key)), flush=True)
+    return got["ok"]
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("targets", nargs="*")
     ap.add_argument("--event", help="the event file of a finished `validate` run")
-    ap.add_argument("--key", action="store_true", help="print the key of main's tools")
-    ap.add_argument("--build", action="store_true", help="build main's validator")
+    ap.add_argument("--key", metavar="SHA", help="print the key of the tools of this commit of main")
+    ap.add_argument("--build", metavar="SHA", help="build that commit's validator")
+    ap.add_argument("--build-missing", action="store_true", help="build a validator that a check needs and lacks")
     ap.add_argument("--compare", help="a log with rows of earlier runs")
     ap.add_argument("--work", default=os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "hosted-check"))
     ap.add_argument("--toolchain", default=os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "rattle", "rattle"))
@@ -260,11 +311,10 @@ def main(argv):
     os.makedirs(a.work, mode=0o700, exist_ok=True)
     mirror = dc.Mirror(os.path.join(a.work, "repo.git"))
     if a.key:
-        mirror.fetch({})
-        print(mirror.tools_key(mirror.rev("refs/heads/main")))
+        print(mirror.tools_key(on_main(mirror, a.key)))
         return 0
     if a.build:
-        return build_mains(a.work, a.toolchain, mirror)
+        return 0 if build(a.work, a.toolchain, mirror, on_main(mirror, a.build)) else 1
     if a.event:
         with open(a.event, "rb") as f:
             targets = from_event(json.load(f), gh)
@@ -283,23 +333,41 @@ def main(argv):
         return body
 
     def log(text):
-        print(text, flush=True)
+        print(quoted(text), flush=True)
+
+    def need(sha):
+        if built(a.work, mirror.tools_key(sha)):
+            return
+        if not a.build_missing:
+            raise RuntimeError("the validator of main %s isn't built yet (workflow `hosted validator`); "
+                               "run this again once it is" % sha[:7])
+        if not build(a.work, a.toolchain, mirror, sha):
+            raise RuntimeError("the validator of main %s did not build" % sha[:7])
 
     dc.comment_body = heard
     dc.plan_pr, seen = mains_tools(dc.plan_pr)
     db = dc.open_db(os.path.join(a.work, "state", "check.db"))
     checker = dc.Checker(gh, Here(a.work, a.toolchain), mirror, db, log=log, dry_run=True)
+    names_heard(checker, said)
     rows, failed = [], False
-    for target in targets:
-        try:
-            row = check(checker, gh, mirror, target, said, seen)
-        except Exception as e:  # noqa: BLE001 - one target must not stop the others
-            log("%s %s: %s: %s" % (target[0], target[1], type(e).__name__, dc.printable(str(e))))
-            failed = True
-            continue
-        rows.append(row)
-        reports.append(said.get("body") or "")
-        log("HOSTED-CHECK-RESULT " + json.dumps(row, sort_keys=True))
+    # The runner takes commands from a step's output, some from anywhere in a line. Submitted text is in this output.
+    stop = secrets.token_hex(16) if os.environ.get("GITHUB_ACTIONS") == "true" else None
+    if stop:
+        print("::stop-commands::" + stop, flush=True)
+    try:
+        for target in targets:
+            try:
+                row = check(checker, gh, mirror, target, said, seen, need)
+            except Exception as e:  # noqa: BLE001 - one target must not stop the others
+                log("%s %s: %s: %s" % (target[0], target[1], type(e).__name__, dc.printable(str(e))))
+                failed = True
+                continue
+            rows.append(row)
+            reports.append(said.get("body") or "")
+            print(MARK + json.dumps(row, sort_keys=True), flush=True)
+    finally:
+        if stop:
+            print("::%s::" % stop, flush=True)
     text = table(rows) + "\n" + "\n\n".join(reports)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
