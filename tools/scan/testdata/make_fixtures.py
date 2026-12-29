@@ -422,11 +422,27 @@ def main(out):
     reach("fx_reach_target", {"BUILD.bazel": library("lib", "src/lib.rt", ":helper") + library("helper", "testdata/helper.rt"),
                               "testdata/helper.rt": net},
           expect=["cap-net"])
+    reach("fx_reach_list", {"BUILD.bazel": ('load("@rattle//bazel:rules.bzl", "rattle_library")\nD = ["//tests:helper"]\n'
+                                             + library("t", "src/lib.rt", kind="rattle_test")
+                                             + 'rattle_library(\n    name = "lib",\n    deps = D,\n)\n'),
+                             "tests/helper.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_own", {"BUILD.bazel": CLEAN_BUILD + library("more", "src/more.rt", "@fx_reach_own//tests:helper"),
+                           "tests/helper.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_alias", {"MODULE.bazel": module_bazel("fx_reach_alias", "1.0.0").replace("module(", 'module(repo_name = "me", ', 1),
+                             "BUILD.bazel": CLEAN_BUILD + library("more", "src/more.rt", "@@me+//tests:helper"),
+                             "tests/helper.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_path_folder", {"src/more.rs": '#[path = "../tests/deep.rs"]\nmod inner {\n    mod helper;\n}\n',
+                                   "tests/deep.rs/helper.rs": net},
+          expect=["cap-net"])
     reach("fx_reach_nothing", {
         "src/lib.rt": CLEAN_LIB + "#[cfg(test)]\nmod tests;\n#[cfg(test)]\n#[allow(dead_code)]\npub mod examples;\n",
         "src/tests/mod.rt": net, "src/examples.rt": "", "src/examples/mod.rt": fs,
         "BUILD.bazel": (CLEAN_BUILD + library("side", "tests/side.rt", ":lib")
-                        + library("t", "tests/side.rt", "//tests/helper", kind="rattle_test")
+                        + library("t", "tests/side.rt", "//tests/helper", "@fx_reach_nothing//tests:helper", kind="rattle_test")
+                        + library("other", "src/other.rt", "@rattle//tests/helper:x")
                         + library("more", "src/more.rt", "//crates/client:client",
                                   extra='    visibility = ["//examples:__subpackages__"],\n')),
         "tests/side.rt": net, "tests/helper/lib.rt": fs, "crates/client/src/lib.rt": "",

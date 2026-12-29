@@ -1410,6 +1410,8 @@ def source_reaches(rel, toks):
             string, name = token_at(toks, i + 2)
             if string:
                 files += [joined(here, name), joined(beside, name)]
+                # On an inline `mod`, it names a folder.
+                folders += [joined(here, name), joined(beside, name)]
         if token == (False, b"mod") and not (test_only and not depth):
             string, name = token_at(toks, i + 1)
             after = token_at(toks, i + 2)
@@ -1436,9 +1438,11 @@ def source_reaches(rel, toks):
 
 
 def build_calls(sq):
-    """Squeezed Starlark cut after each `)` that closes a top-level call."""
+    """Squeezed Starlark cut after each `)` that closes a top-level call: each
+    piece, and where its call's own bracket opens in it, or -1."""
     out = []
     start = depth = quote = i = 0
+    opened = -1
     while i < len(sq):
         c = sq[i]
         if quote:
@@ -1449,14 +1453,16 @@ def build_calls(sq):
         elif c in (34, 39):
             quote = c
         elif c == 40:
+            if not depth:
+                opened = i - start
             depth += 1
         elif c == 41 and depth:
             depth -= 1
             if not depth:
-                out.append(sq[start:i + 1])
-                start = i + 1
+                out.append((sq[start:i + 1], opened))
+                start, opened = i + 1, -1
         i += 1
-    out.append(sq[start:])
+    out.append((sq[start:], opened))
     return out
 
 
@@ -1681,23 +1687,39 @@ class Reach:
         self.held = []  # (path, (files, folders), capabilities, unconfined, partial)
         self.targets = []  # (library target, its root)
         self.named = {module.encode()}  # targets that a label names
+        self.own = {module.encode()}  # names this module gives its own repository
+        self.outer = []  # (repository, label after `//`), until `own` is complete
 
     def build(self, rel, stripped):
         here = dirname(rel)
-        for call in build_calls(squeeze(stripped)):
-            head = call[:call.find(b"(") + 1]
+        for call, opened in build_calls(squeeze(stripped)):
+            head = call[:opened + 1]
+            text = call
             if head.endswith(b"test("):
-                continue
-            if head.endswith(b"library("):
-                self.targets.append((call_value(call, b"name"), joined(here, call_value(call, b"root"))))
-            for text in quoted_strings(call):
-                self.label(here, text)
+                text = call[:opened]  # what stands before the call, a list say
+            elif head.endswith(b"library("):
+                self.targets.append((call_value(call[opened:], b"name"), joined(here, call_value(call[opened:], b"root"))))
+            elif rel == b"MODULE.bazel" and head.endswith(b"module(") and not (len(head) > 7 and is_ident(head[-8])):
+                name = call_value(call[opened:], b"repo_name")
+                if name:
+                    self.own.add(name)
+                    self.named.add(name)
+            for string in quoted_strings(text):
+                self.label(here, string)
 
     def label(self, here, text):
         if text.endswith((b"__pkg__", b"__subpackages__")):
             return  # who may see a target, not what it takes
-        if text.startswith((b"//", b"@//", b"@@//")):
-            package, colon, name = text.lstrip(b"@/").partition(b":")
+        if text.startswith(b"@"):
+            repo, slashes, rest = text.lstrip(b"@").partition(b"//")
+            if not slashes:
+                return
+            if repo:
+                self.outer.append((repo.rstrip(b"+~"), rest))
+                return
+            text = b"//" + rest
+        if text.startswith(b"//"):
+            package, colon, name = text[2:].partition(b":")
         elif text.startswith(b":"):
             package, colon, name = here, b":", text[1:]
         else:
@@ -1733,6 +1755,9 @@ class Reach:
             for i in index.pop(key, ()):
                 take(i)
 
+        for repo, rest in self.outer:
+            if repo in self.own:
+                self.label(b"", b"//" + rest)
         for f in self.files:
             take_listed(by_path, f)
         for name, root in self.targets:

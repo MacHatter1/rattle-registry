@@ -187,8 +187,9 @@ This is a heuristic, and a determined author can get past it. In particular:
   `test/`, `testdata/`, `examples/` and `benches/` are scanned for every other
   rule, and count towards a version's capabilities where shipped code takes from
   them: by a `mod` or a path attribute outside `#[cfg(test)]`, by a label in a
-  `BUILD` file, or as the root of a library that is named. This is read from the
-  text, so a label that Starlark puts together is not followed.
+  `BUILD` file, or as the root of a library that is named (a binary's relative
+  `root` does not count). This is read from the text, so a label that Starlark
+  puts together is not followed.
 * `.bazelrc` in a dependency has no effect on a consumer's build, and Bazel
   ignores overrides in a non-root module; both are still reported, because
   someone will build the module on its own.

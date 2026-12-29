@@ -27,6 +27,13 @@ struct Held {
     partial: usize,
 }
 
+/// A label of a named repository, after its `//`.
+#[derive(Drop)]
+struct Outer {
+    repo: Vec<u8>,
+    rest: Vec<u8>,
+}
+
 #[derive(Drop)]
 struct Target {
     name: Vec<u8>,
@@ -41,6 +48,10 @@ pub struct Reach {
     held: Vec<Held>,
     targets: Vec<Target>,
     named: BTreeSet<Vec<u8>>,
+    /// The names this module gives its own repository.
+    own: BTreeSet<Vec<u8>>,
+    /// Labels that name a repository, until `own` is complete.
+    outer: Vec<Outer>,
 }
 
 /// What the held files that are taken add.
@@ -54,7 +65,17 @@ pub struct Extra {
 pub fn new(module: &[u8]) -> Reach {
     let mut named: BTreeSet<Vec<u8>> = BTreeSet::new();
     named.insert(owned(module));
-    Reach { files: Vec::new(), folders: Vec::new(), held: Vec::new(), targets: Vec::new(), named: named }
+    let mut own: BTreeSet<Vec<u8>> = BTreeSet::new();
+    own.insert(owned(module));
+    Reach {
+        files: Vec::new(),
+        folders: Vec::new(),
+        held: Vec::new(),
+        targets: Vec::new(),
+        named: named,
+        own: own,
+        outer: Vec::new(),
+    }
 }
 
 /// One step of a path: `..` leaves a folder, `.` and nothing stay.
@@ -140,6 +161,9 @@ pub fn source_taken(rel: &[u8], toks: &Vec<Token>) -> Taken {
             if let Some(name) = string_at(toks, i.saturating_add(2)) {
                 files.push(joined(here, name));
                 files.push(joined(beside.as_slice(), name));
+                // On an inline `mod`, it names a folder.
+                folders.push(joined(here, name));
+                folders.push(joined(beside.as_slice(), name));
             }
         }
         if is_mark(toks, i, "mod") && !(test_only && depth == 0) {
@@ -231,20 +255,42 @@ fn label(reach: &mut Reach, here: &[u8], text: &[u8]) {
     if ends(text, "__pkg__") || ends(text, "__subpackages__") {
         return;
     }
-    let absolute = text.starts_with("//".as_bytes()) || text.starts_with("@//".as_bytes()) || text.starts_with("@@//".as_bytes());
-    let mut package: &[u8] = here;
-    let mut name: &[u8] = &[];
-    let mut colon = true;
-    if absolute {
+    let mut absolute = text.starts_with("//".as_bytes());
+    let mut body: &[u8] = rest_of(text, 2);
+    if text.starts_with("@".as_bytes()) {
         let mut from: usize = 0;
         let mut i: usize = 0;
         for &c in text.iter() {
-            if i == from && (c == 64 || c == 47) {
+            if i == from && c == 64 {
                 from = from.saturating_add(1);
             }
             i = i.saturating_add(1);
         }
-        let body = rest_of(text, from);
+        let after = rest_of(text, from);
+        let slashes = match find_from(after, "//".as_bytes(), 0) {
+            Some(k) => k,
+            None => return,
+        };
+        body = rest_of(after, slashes.saturating_add(2));
+        if slashes > 0 {
+            // A canonical name ends in `+` or `~`.
+            let mut keep: usize = 0;
+            let mut k: usize = 0;
+            for &c in sub(after, 0, slashes).iter() {
+                k = k.saturating_add(1);
+                if c != 43 && c != 126 {
+                    keep = k;
+                }
+            }
+            reach.outer.push(Outer { repo: owned(sub(after, 0, keep)), rest: owned(body) });
+            return;
+        }
+        absolute = true;
+    }
+    let mut package: &[u8] = here;
+    let mut name: &[u8] = &[];
+    let mut colon = true;
+    if absolute {
         match find_from(body, ":".as_bytes(), 0) {
             Some(k) => {
                 package = sub(body, 0, k);
@@ -271,24 +317,36 @@ fn label(reach: &mut Reach, here: &[u8], text: &[u8]) {
     }
 }
 
-/// One top-level call of a BUILD file, with what stands before it.
-fn one_call(reach: &mut Reach, here: &[u8], call: &[u8]) {
-    let head: &[u8] = match find_from(call, "(".as_bytes(), 0) {
-        Some(p) => sub(call, 0, p.saturating_add(1)),
-        None => &[],
-    };
+/// No bracket.
+const UNOPENED: usize = 0xffff_ffff;
+
+/// One top-level call of a BUILD file, with what stands before it. `opened` is
+/// where the call's own bracket is, if it has one.
+fn one_call(reach: &mut Reach, rel: &[u8], call: &[u8], opened: usize) {
+    let head: &[u8] = if opened < UNOPENED { sub(call, 0, opened.saturating_add(1)) } else { &[] };
+    let inside = rest_of(call, opened);
+    let here = dirname(rel);
+    let mut read: &[u8] = call;
     if ends(head, "test(") {
-        return;
-    }
-    if ends(head, "library(") {
-        let name = call_value(call, "name");
-        let root = call_value(call, "root");
+        // What stands before the call, a list say.
+        read = sub(call, 0, opened);
+    } else if ends(head, "library(") {
+        let name = call_value(inside, "name");
+        let root = call_value(inside, "root");
         reach.targets.push(Target { name: name, root: joined(here, root.as_slice()) });
+    } else if same(rel, "MODULE.bazel".as_bytes()) && ends(head, "module(")
+        && !(head.len() > 7 && crate::is_ident(at(head, head.len().saturating_sub(8))))
+    {
+        let name = call_value(inside, "repo_name");
+        if name.len() > 0 {
+            reach.own.insert(owned(name.as_slice()));
+            reach.named.insert(name);
+        }
     }
     let mut quote: u8 = 0;
     let mut skip = false;
     let mut text: Vec<u8> = Vec::new();
-    for &c in call.iter() {
+    for &c in read.iter() {
         if quote == 0 {
             if c == 34 || c == 39 {
                 quote = c;
@@ -313,7 +371,7 @@ fn one_call(reach: &mut Reach, here: &[u8], call: &[u8]) {
 /// comments already gone.
 pub fn build_file(reach: &mut Reach, rel: &[u8], code: &[u8]) {
     let squeezed = squeeze(code);
-    let here = dirname(rel);
+    let mut opened: usize = UNOPENED;
     let mut quote: u8 = 0;
     let mut skip = false;
     let mut depth: usize = 0;
@@ -331,16 +389,20 @@ pub fn build_file(reach: &mut Reach, rel: &[u8], code: &[u8]) {
         } else if c == 34 || c == 39 {
             quote = c;
         } else if c == 40 {
+            if depth == 0 {
+                opened = call.len().saturating_sub(1);
+            }
             depth = depth.saturating_add(1);
         } else if c == 41 && depth > 0 {
             depth = depth.saturating_sub(1);
             if depth == 0 {
-                one_call(reach, here, call.as_slice());
+                one_call(reach, rel, call.as_slice(), opened);
                 call = Vec::new();
+                opened = UNOPENED;
             }
         }
     }
-    one_call(reach, here, call.as_slice());
+    one_call(reach, rel, call.as_slice(), opened);
 }
 
 /// Lists of held files by a key, each file in as many as it has keys.
@@ -407,7 +469,18 @@ fn take_listed(q: &mut Queue, ix: &Index, done: &mut BTreeSet<Vec<u8>>, key: &[u
 
 /// What the held files that shipped code takes add, those that they take in
 /// turn among them.
-pub fn extra(reach: &Reach) -> Extra {
+pub fn extra(reach: &mut Reach) -> Extra {
+    let mut mine: Vec<Vec<u8>> = Vec::new();
+    for o in reach.outer.iter() {
+        if reach.own.contains(&o.repo) {
+            let mut text = owned("//".as_bytes());
+            push_all(&mut text, o.rest.as_slice());
+            mine.push(text);
+        }
+    }
+    for text in mine.iter() {
+        label(reach, &[], text.as_slice());
+    }
     let mut by_path = index();
     let mut by_folder = index();
     let mut q = Queue { seen: BTreeSet::new(), order: Vec::new() };

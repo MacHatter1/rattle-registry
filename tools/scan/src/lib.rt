@@ -2612,7 +2612,7 @@ pub fn scan_tar(
             }
         }
     }
-    let more = reach::extra(&taken);
+    let more = reach::extra(&mut taken);
     caps = union(caps, more.caps);
     unconfined = unconfined.saturating_add(more.unconfined);
     partial = partial.saturating_add(more.partial);
