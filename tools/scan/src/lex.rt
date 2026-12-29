@@ -372,6 +372,18 @@ pub fn is_mark(toks: &Vec<Token>, k: usize, what: &str) -> bool {
     }
 }
 
+/// Is token `k` a word that could name something: it starts with a letter, `_`
+/// or a byte past ASCII, and is no string?
+pub fn is_name(toks: &Vec<Token>, k: usize) -> bool {
+    match toks.get(k) {
+        Some(t) => match t.text.first() {
+            Some(c) => !t.string && ((*c >= 65 && *c <= 90) || (*c >= 97 && *c <= 122) || *c == 95 || *c >= 128),
+            None => false,
+        },
+        None => false,
+    }
+}
+
 /// Is token `k` the string `what`?
 pub fn is_string(toks: &Vec<Token>, k: usize, what: &str) -> bool {
     match toks.get(k) {
