@@ -2133,7 +2133,7 @@
       "author_approval": "https://github.com/0xR3da/rattle-graph/issues/1#issuecomment-8077155970"
     },
     "rattle_words": {
-      "description": "Text into search terms, for text about code: identifiers with their parts (rattle_journal, camelCase, v0.3.0), light English stemming, common words marked, trigram likeness and a rough token count. Every term comes with the bytes it was written at.",
+      "description": "Text into search terms, for text about code: identifiers with their parts (rattle_journal, camelCase, v0.3.0), light English stemming, common words marked, trigram likeness and a rough token count. Text without spaces, such as Japanese, gives its pairs of characters. Every term comes with the bytes it was written at.",
       "tags": [
         "text",
         "parsing",
@@ -2142,11 +2142,11 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-words",
-      "tests": "65 cases, incl. 40,000 made-up texts and a second, slower splitter",
+      "tests": "81 cases, incl. 40,000 made-up texts and a second, slower splitter",
       "deps": [
         "std"
       ],
-      "caveats": "Crate mark is #![total(derives)], and every function is #[total]. Proved: totality, and that every term lies inside the text and none ends before the one in front of it. Which words come out is tested, not proved. English endings only; nothing is Unicode-normalised, and Chinese or Japanese isn't split into words."
+      "caveats": "Crate mark is #![total(derives)], and every function is #[total]. Proved: totality, and that every term lies inside the text and none ends before the one in front of it. Which words come out is tested, not proved. English endings only; nothing is Unicode-normalised. Chinese, Japanese, Korean, Thai, Lao, Khmer and Burmese give each two neighbouring characters, without a dictionary. RULES is 3: rebuild an index kept on disk."
     },
     "rattle_outline": {
       "description": "Markdown as a flat list of blocks (headings, paragraphs, list items, code, rules, front matter), each with its bytes, its lines and the heading it stands under. For programs that store, search or cite notes piece by piece; it renders nothing.",
