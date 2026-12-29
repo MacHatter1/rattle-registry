@@ -148,7 +148,7 @@ def bazel(work, *words, timeout=BUILD_TIME, user=None):
 def targets_query(name, unproved=False):
     """The libraries and programs of the version, without the hand-run ones (tests and editing helpers)."""
     kinds = 'kind("^(_library|_binary) rule$", @%s//...)' % name
-    hand_run = "attr(tags, '\\\\bmanual\\\\b', $all)"
+    hand_run = "attr(tags, '\\bmanual\\b', $all)"
     built = "($all except %s)" % hand_run
     if unproved:
         # `proves_on_build = False` leaves the proofs to a test or a theorem that this run doesn't build.
