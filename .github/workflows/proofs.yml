@@ -46,11 +46,13 @@ jobs:
           LIMIT: ${{ inputs.limit || '30' }}
           ALL: ${{ inputs.all }}
         run: |
-          words=(--limit "$LIMIT" --only "$ONLY")
+          words=(--limit "$LIMIT" --only "$ONLY" --turn "$GITHUB_RUN_NUMBER")
           if [[ $ALL == true ]]; then words+=(--all); fi
-          echo "specs=$(python3 tools/proofs/proofs.py plan "${words[@]}")" >> "$GITHUB_OUTPUT"
+          specs=$(python3 tools/proofs/proofs.py plan "${words[@]}")
+          echo "specs=$specs" >> "$GITHUB_OUTPUT"
 
-  # The standard library's proofs, once: without them every version would spend most of an hour on them again.
+  # The standard library's proofs, once: without them every version would spend most of an hour on them again. Then
+  # targets of our own show that the queries and the build say what `proofs.py` takes them to say.
   library:
     name: Prove Rattle's own library
     needs: plan
@@ -61,34 +63,36 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Pinned Rattle source
+        run: bash tools/ci/rattle.sh source
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/rattle/rattle/build/rattle
+          key: ${{ env.RATTLE_CACHE_KEY }}
+          fail-on-cache-miss: true
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: built
         with:
           path: ${{ runner.temp }}/library-cache
           key: proofs-library-${{ env.RATTLE_CACHE_KEY }}
-          lookup-only: true
-      - name: Pinned Rattle source
-        if: steps.built.outputs.cache-hit != 'true'
-        run: bash tools/ci/rattle.sh source
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: steps.built.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/rattle/rattle/build/rattle
-          key: ${{ env.RATTLE_CACHE_KEY }}
-          fail-on-cache-miss: true
-      - name: Prove it
-        if: steps.built.outputs.cache-hit != 'true'
+      - name: Verified compiler and pinned Bazel
         run: |
           bash tools/ci/rattle.sh verify
           curl -fsSL "https://releases.bazel.build/$BAZEL_VERSION/release/bazel-$BAZEL_VERSION-linux-x86_64" -o "$RUNNER_TEMP/bazel"
           echo "$BAZEL_SHA256  $RUNNER_TEMP/bazel" | sha256sum --check --status
-          chmod +x "$RUNNER_TEMP/bazel"
+          sudo install -m 0755 "$RUNNER_TEMP/bazel" /usr/local/bin/bazel
+      - name: Prove std and core
+        run: |
           mkdir "$RUNNER_TEMP/library" && cd "$RUNNER_TEMP/library"
           printf 'module(name = "proof_library")\nbazel_dep(name = "rattle")\nlocal_path_override(module_name = "rattle", path = "%s")\n' \
               "$RUNNER_TEMP/rattle/rattle" > MODULE.bazel
           touch BUILD.bazel
-          "$RUNNER_TEMP/bazel" build --disk_cache="$RUNNER_TEMP/library-cache" --sandbox_default_allow_network=false \
+          bazel build --disk_cache="$RUNNER_TEMP/library-cache" --sandbox_default_allow_network=false \
               @rattle//library/std @rattle//library/core
+      - name: The queries and the build say what we think
+        run: |
+          python3 tools/proofs/proofs.py selftest --toolchain "$RUNNER_TEMP/rattle/rattle" --work "$RUNNER_TEMP/selftest" \
+              --disk-cache "$RUNNER_TEMP/library-cache"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: steps.built.outputs.cache-hit != 'true'
         with:
@@ -142,12 +146,20 @@ jobs:
           mv "$RUNNER_TEMP/library-cache" /tmp/proof/cache
           chmod -R a+rX /tmp/proof
           sudo chown -R builder /tmp/proof/cache
+          # The runner's image leaves folders and files open to every user. From here on the build's user can write
+          # in its own folders and in the temporary ones, and nowhere else; the job stops if that isn't so.
+          closed=(-path /proc -o -path /sys -o -path /dev -o -path /tmp -o -path /var/tmp)
+          sudo find / \( "${closed[@]}" \) -prune -o \( -type f -o -type d \) -perm -0002 -exec chmod o-w {} + 2>/dev/null || true
+          left=$(sudo -u builder find / \( "${closed[@]}" -o -path /home/builder \) -prune \
+              -o \( -type f -o -type d \) -writable -print 2>/dev/null || true)
+          sudo -u builder test -w /home/builder
+          if [[ -n $left ]]; then printf 'The build user can still write:\n%s\n' "$left"; exit 1; fi
           python3 tools/proofs/proofs.py run "$SPEC" --root /tmp/proof/registry --toolchain /tmp/proof/source/rattle \
               --work /tmp/proof/work --disk-cache /tmp/proof/cache --build-user builder \
               --out "$RUNNER_TEMP/row.json" --run-url "$RUN_URL"
       - name: Stop whatever the build left running
         if: always()
-        run: sudo pkill -KILL -u builder || true
+        run: sudo /usr/bin/pkill -KILL -u builder || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: row-${{ strategy.job-index }}

@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Build every listed version with its proofs on, one at a time, and keep what came of it.
 
-    proofs.py plan --results FILE [--limit N] [--only NAME@VERSION ...] [--all]
+    proofs.py plan --results FILE [--limit N] [--turn N] [--only NAME@VERSION ...] [--all]
     proofs.py run NAME@VERSION --root REGISTRY --toolchain DIR --work DIR --out FILE [--disk-cache DIR]
-    proofs.py merge --into FILE --from DIR [--failed NAME@VERSION ...]
+    proofs.py selftest --toolchain DIR --work DIR [--disk-cache DIR]
+    proofs.py merge --into FILE --from DIR [--looked NAME@VERSION ...]
 
-In the compiler, building a target proves it, unless the target says `proved = False`. So a run is a plain build of a
-version's libraries and programs, from a small project that depends on it through this registry. `run` handles
-third-party code: the workflow gives it no token and no right to write, and one machine for one version.
+In the compiler, building a target proves it, unless the target says `proved = False` or `proves_on_build = False`. So
+a run is a plain build of a version's libraries and programs, from a small project that depends on it through this
+registry. Only targets made by Rattle's own rules count, and only the contracts in the sources of those that the build
+proved. `run` handles third-party code: the workflow gives it no token and no right to write, and one machine for one
+version. `selftest` checks against targets of our own that the query and the build say what this file takes them to say.
 
-A version that does not build is **not** written into the results by itself. Somebody looks first: it may be our fault.
-`--failed` then enters it as not building with our compiler.
+Two kinds of row are **not** written into the results by themselves: a version that does not build (it may be our
+fault), and one that brings code that runs while it is loaded or built. Somebody looks first; `--looked` then enters
+them, a build that failed as not building with our compiler.
 """
 import argparse
 import base64
@@ -19,6 +23,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -33,8 +38,8 @@ CONTRACT = re.compile(rb"\b(ensures|requires)\b")
 MARK = re.compile(rb"#!\[\s*(total|never_panics|never_overflows)\b")
 # Comments, strings and characters, where the words above mean nothing.
 TEXT = re.compile(rb'''//[^\n]*|/\*.*?\*/|\bb?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])\'''', re.DOTALL)
-# What the scan knows that a proof takes for granted.
-HATCHES = ("hatch-axioms", "hatch-unproved", "hatch-proved-false", "hatch-ffi")
+# A target counts only if Rattle's own rules file, in the toolchain's repository, is where its rule is defined.
+RATTLE_RULES = re.compile(r"/(?:(?!/external/).)*/external/rattle\+/bazel/rules\.bzl:\d+:\d+: <toplevel>\Z")
 CAPABILITIES = ("unsafe", "dialect")
 MAX_ARCHIVE = 64 << 20
 BUILD_TIME = 80 * 60
@@ -70,28 +75,79 @@ def due(results, name, version, integrity):
     return not old or old.get("integrity") != integrity or old.get("compiler") != COMPILER
 
 
-def plan(root, results, limit, only=(), everything=False):
-    out = []
-    for name, version, integrity in listed(root):
-        spec = "%s@%s" % (name, version)
-        if only:
-            if spec in only:
-                out.append(spec)
-        elif everything or due(results, name, version, integrity):
-            out.append(spec)
+def plan(root, results, limit, only=(), everything=False, turn=0):
+    """The versions of this run. `turn` moves the start along, so that the versions which wait for a look, and so
+    stay due, never keep the others from being reached."""
+    versions = [("%s@%s" % (name, version), name, version, integrity) for name, version, integrity in listed(root)]
+    if only:
+        unknown = sorted(set(only) - {v[0] for v in versions})
+        if unknown:
+            raise ValueError("not a listed version: %s" % " ".join(unknown))
+        return [v[0] for v in versions if v[0] in only][:limit]
+    out = [spec for spec, name, version, integrity in versions
+           if everything or due(results, name, version, integrity)]
+    if len(out) > limit:
+        start = (turn * limit) % len(out)
+        out = out[start:] + out[:start]
     return out[:limit]
 
 
+def findings(root, name, version):
+    """The kinds of thing that the scan found in a version and that the allowlist accepts."""
+    entries = read_json(os.path.join(root, "security", "allowlist.json"), {}).get("entries", [])
+    return {str(e.get("finding", "")).split(":")[0] for e in entries
+            if e.get("module") == name and e.get("version") == version}
+
+
 def assumptions(root, name, version):
-    found = set()
-    for entry in read_json(os.path.join(root, "security", "allowlist.json"), {}).get("entries", []):
-        if entry.get("module") == name and entry.get("version") == version:
-            finding = str(entry.get("finding", "")).split(":")[0]
-            if finding in HATCHES:
-                found.add(finding)
+    """What a proof of this version takes for granted."""
+    found = {kind for kind in findings(root, name, version) if kind.startswith("hatch-")}
     caps = read_json(os.path.join(root, "security", "capabilities.json"), {})
     found.update(c for c in (caps.get(name) or {}).get(version, []) if c in CAPABILITIES)
     return sorted(found)
+
+
+def runs_code(root, name, version):
+    """What could run while the version is loaded or built. Its own MODULE.bazel overrides are ignored by Bazel."""
+    return sorted(kind for kind in findings(root, name, version)
+                  if kind.startswith("build-") and kind != "build-local-path")
+
+
+def version_order(version):
+    release, _, early = version.partition("-")
+
+    def parts(text):
+        return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in text.split(".")]
+
+    return parts(release), not early, parts(early) if early else []
+
+
+def named_deps(module_bazel):
+    text = re.sub(r"#[^\n]*", "", module_bazel)
+    for call in re.findall(r"\bbazel_dep\s*\(([^)]*)\)", text):
+        name = re.search(r'\bname\s*=\s*"([^"]+)"', call)
+        version = re.search(r'\bversion\s*=\s*"([^"]+)"', call)
+        if name and version and not re.search(r"\bdev_dependency\s*=\s*True\b", call):
+            yield name.group(1), version.group(1)
+
+
+def dependencies(root, name, version):
+    """{module: version} of what a build of this version takes from this registry: the highest that anything names."""
+    best, seen, todo = {}, set(), [(name, version)]
+    while todo:
+        module, at = todo.pop()
+        with open(os.path.join(root, "modules", module, at, "MODULE.bazel"), encoding="utf-8") as f:
+            text = f.read()
+        for dep in named_deps(text):
+            if dep in seen or not (NAME.match(dep[0]) and VERSION.match(dep[1])) or not os.path.isfile(
+                    os.path.join(root, "modules", dep[0], dep[1], "MODULE.bazel")):
+                continue
+            seen.add(dep)
+            todo.append(dep)
+            if dep[0] not in best or version_order(dep[1]) > version_order(best[dep[0]]):
+                best[dep[0]] = dep[1]
+    best.pop(name, None)
+    return best
 
 
 def fetch(url):
@@ -103,43 +159,93 @@ def fetch(url):
     return data
 
 
-def claims(archive):
-    """(contract clauses, crate marks) in the archive's Rattle files. Rust-dialect files carry none.
-    Comments and strings are left out; tests are not told apart."""
+def count(texts):
+    """(contract clauses, crate marks) in Rattle source texts. Comments and strings are left out."""
     contracts, marks = 0, set()
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
-        for member in tar:
-            if not (member.isfile() and member.name.endswith(".rt") and member.size < MAX_ARCHIVE):
-                continue
-            text = TEXT.sub(b" ", tar.extractfile(member).read())
-            contracts += len(CONTRACT.findall(text))
-            marks.update(m.decode() for m in MARK.findall(text))
+    for source in texts:
+        text = TEXT.sub(b" ", source)
+        contracts += len(CONTRACT.findall(text))
+        marks.update(m.decode() for m in MARK.findall(text))
     return contracts, sorted(marks)
 
 
-def project(work, root, toolchain, name, version, disk_cache=None, user=None):
-    """A project that depends on the one version, through this checkout as its registry."""
+def claims(archive, prefix, paths):
+    """`count` over the archive's `.rt` files at `paths`, the sources of what was proved. Rust-dialect files carry
+    no contracts."""
+    texts = []
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
+        for member in tar:
+            path = posixpath.normpath(member.name)
+            if prefix:
+                if not path.startswith(prefix.rstrip("/") + "/"):
+                    continue
+                path = path[len(prefix.rstrip("/")) + 1:]
+            if path in paths and path.endswith(".rt") and member.isfile() and member.size < MAX_ARCHIVE:
+                texts.append(tar.extractfile(member).read())
+    return count(texts)
+
+
+def source_path(label, name):
+    """The path in the module of a source file's label, or None for another repository's file."""
+    found = re.match(r"@@?%s\+?//([^:]*):(.+)\Z" % re.escape(name), label)
+    return posixpath.join(found.group(1), found.group(2)) if found else None
+
+
+def built_targets(lines):
+    """(label, proved, source labels) of the libraries and programs that Rattle's own rules made, without the
+    hand-run ones (tests and editing helpers), from a query's `streamed_jsonproto` lines."""
+    out = []
+    for line in lines:
+        item = json.loads(line)
+        rule = item.get("rule") or {}
+        stack = rule.get("definitionStack") or []
+        if (item.get("type") != "RULE" or rule.get("ruleClass") not in ("_library", "_binary")
+                or len(stack) != 1 or not RATTLE_RULES.match(stack[0])):
+            continue
+        attributes = {a["name"]: a for a in rule.get("attribute", [])}
+        if "manual" in attributes.get("tags", {}).get("stringListValue", []):
+            continue
+        proved = all(attributes.get(a, {}).get("booleanValue") is True for a in ("proved", "proves_on_build"))
+        sources = list(attributes.get("srcs", {}).get("stringListValue", []))
+        if attributes.get("root", {}).get("stringValue"):
+            sources.append(attributes["root"]["stringValue"])
+        out.append((rule["name"], proved, sources))
+    return out
+
+
+def project(work, root, toolchain, name, version, disk_cache=None, local=None):
+    """A project that depends on the one version, through this checkout as its registry (or on the folder `local`).
+    Returns its Bazel settings file. Project and settings are ours, and the build's user can only read them."""
     os.makedirs(work)
     with open(os.path.join(work, "MODULE.bazel"), "w") as f:
-        f.write('module(name = "proof_consumer")\n\nbazel_dep(name = "%s", version = "%s")\n\n' % (name, version))
+        f.write('module(name = "proof_consumer")\n\n')
+        if local:
+            f.write('bazel_dep(name = "%s")\nlocal_path_override(\n    module_name = "%s",\n    path = %s,\n)\n\n'
+                    % (name, name, json.dumps(os.path.abspath(local))))
+        else:
+            f.write('bazel_dep(name = "%s", version = "%s")\n\n' % (name, version))
         f.write('bazel_dep(name = "rattle")\nlocal_path_override(\n    module_name = "rattle",\n    path = %s,\n)\n'
                 % json.dumps(os.path.abspath(toolchain)))
-    with open(os.path.join(work, ".bazelrc"), "w") as f:
+    open(os.path.join(work, "BUILD.bazel"), "w").close()
+    settings = os.path.abspath(work) + ".bazelrc"
+    with open(settings, "w") as f:
         f.write("common --registry=file://%s\ncommon --registry=https://bcr.bazel.build\n" % os.path.abspath(root))
-        # Nothing that a build runs has a use for the network.
+        # No lock file and no links: the project folder stays as we wrote it.
+        f.write("common --lockfile_mode=off\nbuild --symlink_prefix=/\n")
+        # Only Bazel's linux-sandbox enforces this; the machine holds no secret either way.
         f.write("build --sandbox_default_allow_network=false\n")
         if disk_cache:
             f.write("build --disk_cache=%s\n" % os.path.abspath(disk_cache))
-    open(os.path.join(work, "BUILD.bazel"), "w").close()
-    if user:
-        # Bazel writes its lock file and links here. The folder is for this one build.
-        os.chmod(work, 0o777)
-        os.chmod(os.path.join(work, "MODULE.bazel"), 0o666)
+    os.chmod(work, 0o755)
+    for path in (os.path.join(work, "MODULE.bazel"), os.path.join(work, "BUILD.bazel"), settings):
+        os.chmod(path, 0o644)
+    return settings
 
 
-def bazel(work, *words, timeout=BUILD_TIME, user=None):
+def bazel(work, settings, *words, timeout=BUILD_TIME, user=None):
     # The build handles third-party files, so the workflow runs it as a user with no rights over this one.
-    command = (["sudo", "-n", "-H", "-u", user, "--"] if user else []) + ["bazel", *words]
+    command = (["sudo", "-n", "-H", "-u", user, "--"] if user else []) + [
+        "bazel", "--nosystem_rc", "--nohome_rc", "--noworkspace_rc", "--bazelrc=" + settings, *words]
     try:
         p = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -147,15 +253,25 @@ def bazel(work, *words, timeout=BUILD_TIME, user=None):
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 
-def targets_query(name, unproved=False):
-    """The libraries and programs of the version, without the hand-run ones (tests and editing helpers)."""
-    kinds = 'kind("^(_library|_binary) rule$", @%s//...)' % name
-    hand_run = "attr(tags, '\\bmanual\\b', $all)"
-    built = "($all except %s)" % hand_run
-    if unproved:
-        # `proves_on_build = False` leaves the proofs to a test or a theorem that this run doesn't build.
-        built = "attr(proved, 0, {0}) + attr(proves_on_build, 0, {0})".format(built)
-    return "let all = %s in %s" % (kinds, built)
+def tail(text, lines):
+    # The "| " keeps a line of a third party's from being read by GitHub as a command.
+    return "\n".join("| " + line for line in text.rstrip().split("\n")[-lines:])
+
+
+def measure(work, settings, name, user=None):
+    """(targets, exit code, errors) of the module `name` as the project in `work` sees it."""
+    # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
+    code, _, errors = bazel(work, settings, "build", "--nobuild", "@rattle//library/std", user=user)
+    if code != 0:
+        raise RuntimeError("the toolchain doesn't load here:\n" + tail(errors, 20))
+    code, said, errors = bazel(work, settings, "query", "--output=streamed_jsonproto", "--proto:definition_stack",
+                               'kind("^(_library|_binary) rule$", @%s//...)' % name, timeout=600, user=user)
+    targets = built_targets(said.splitlines()) if code == 0 else []
+    if code != 0 or not targets:
+        return targets, code or 1, errors if code != 0 else "no library or program of Rattle's rules found"
+    code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going", "--",
+                            *[label for label, _, _ in targets], user=user)
+    return targets, code, errors
 
 
 def run(spec, root, toolchain, work, disk_cache=None, user=None):
@@ -166,39 +282,92 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     out = {"module": name, "version": version, "integrity": source["integrity"], "compiler": COMPILER,
            "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
            "assumptions": assumptions(root, name, version)}
+    deps = sorted(dependencies(root, name, version).items())
+    out["dependency_assumptions"] = {"%s@%s" % d: assumptions(root, *d) for d in deps if assumptions(root, *d)}
+    look = runs_code(root, name, version) + ["%s@%s: %s" % (d + (kind,)) for d in deps for kind in runs_code(root, *d)]
+    if look:
+        out["look"] = look
     archive = fetch(source["url"])
     algorithm, _, wanted = source["integrity"].partition("-")
     if algorithm not in ("sha256", "sha384", "sha512") or base64.b64encode(
             hashlib.new(algorithm, archive).digest()).decode() != wanted:
         raise ValueError("the archive is not the one the registry records")
-    out["contracts"], out["marks"] = claims(archive)
 
     shutil.rmtree(work, ignore_errors=True)
-    project(work, root, toolchain, name, version, disk_cache, user)
-    # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
-    code, _, errors = bazel(work, "build", "--nobuild", "@rattle//library/std", user=user)
+    settings = project(work, root, toolchain, name, version, disk_cache)
+    targets, code, errors = measure(work, settings, name, user)
+    out["targets"] = len(targets)
+    out["unproved_targets"] = sum(1 for _, proved, _ in targets if not proved)
+    paths = {source_path(label, name) for _, proved, sources in targets if proved for label in sources} - {None}
+    out["contracts"], out["marks"] = claims(archive, source.get("strip_prefix", ""), paths)
     if code != 0:
-        raise RuntimeError("the toolchain doesn't load here:\n" + "\n".join(errors.rstrip().split("\n")[-20:]))
-    code, said, errors = bazel(work, "query", targets_query(name), timeout=600, user=user)
-    targets = said.split() if code == 0 else []
-    if code == 0 and targets:
-        unproved_code, unproved, _ = bazel(work, "query", targets_query(name, unproved=True), timeout=600,
-                                        user=user)
-        out["targets"] = len(targets)
-        out["unproved_targets"] = len(unproved.split()) if unproved_code == 0 else None
-        code, _, errors = bazel(work, "build", "--color=no", "--curses=no", "--keep_going", "--", *targets,
-                                 user=user)
-    if code != 0 or not targets:
         out["result"] = "failed"
-        out["log"] = "\n".join(errors.rstrip().split("\n")[-40:]) if errors else "no library or program found"
+        out["log"] = tail(errors, 40)
         return out
-    some_proved = out["unproved_targets"] is not None and out["unproved_targets"] < out["targets"]
+    some_proved = out["unproved_targets"] < out["targets"]
     out["result"] = "proved" if some_proved and (out["contracts"] or out["marks"]) else "builds"
     return out
 
 
-def merge(into, folder, failed=()):
-    """Put the new results into the file. A failure goes in only when somebody has looked and names it."""
+def _library_build(name, extra=""):
+    return ('load("@rattle//bazel:rules.bzl", "rattle_library")\n\nrattle_library(\n    name = "%s",\n    root = "lib.rt",\n'
+            '    srcs = ["lib.rt"],\n%s    visibility = ["//visibility:public"],\n)\n' % (name, extra))
+
+
+_CONTRACT = "pub fn same(x: u32) -> u32\n    ensures { result ≡ x }\n{\n    %s\n}\n"
+# `selftest` writes these: a module with a proved target, two whose contracts a plain build doesn't check, and a rule
+# of its own under the name that Rattle gives its libraries; and a module whose contract does not hold.
+SELFTEST = {
+    "good/MODULE.bazel": 'module(name = "proofs_selftest", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
+    "good/proved/BUILD.bazel": _library_build("proved"),
+    "good/proved/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
+    "good/unproved/BUILD.bazel": _library_build("unproved", "    proved = False,\n"),
+    "good/unproved/lib.rt": _CONTRACT % "x",
+    "good/later/BUILD.bazel": _library_build("later", "    proves_on_build = False,\n"),
+    "good/later/lib.rt": _CONTRACT % "x",
+    "good/own/BUILD.bazel": 'load(":defs.bzl", "lookalike")\n\nlookalike(name = "own")\n',
+    "good/own/defs.bzl": "def _impl(ctx):\n    return []\n\n_library = rule(implementation = _impl)\n\n"
+                         "def lookalike(name):\n    _library(name = name)\n",
+    "wrong/MODULE.bazel": 'module(name = "proofs_selftest_wrong", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
+    "wrong/pkg/BUILD.bazel": _library_build("pkg"),
+    "wrong/pkg/lib.rt": _CONTRACT % "x.saturating_add(1)",
+}
+
+
+def selftest(toolchain, work, disk_cache=None):
+    """Targets of our own, to see that the query and the build say what `run` takes them to say."""
+    shutil.rmtree(work, ignore_errors=True)
+    here = os.path.join(work, "good")
+    for path, body in SELFTEST.items():
+        full = os.path.join(work, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(body)
+
+    def of(name, folder):
+        inner = os.path.join(work, name)
+        settings = project(inner, work, toolchain, name, None, disk_cache, local=folder)
+        return measure(inner, settings, name)
+
+    targets, code, errors = of("proofs_selftest", here)
+    seen = {label.split("//", 1)[1]: proved for label, proved, _ in targets}
+    expected = {"proved:proved": True, "unproved:unproved": False, "later:later": False}
+    if code != 0 or seen != expected:
+        raise AssertionError("the self-test saw %s, build exit %s\n%s" % (seen, code, tail(errors, 30)))
+    for label, proved, sources in targets:
+        texts = []
+        for path in {source_path(s, "proofs_selftest") for s in sources} - {None}:
+            with open(os.path.join(here, path), "rb") as f:
+                texts.append(f.read())
+        if count(texts) != ((0, ["total"]) if proved else (1, [])):
+            raise AssertionError("the self-test counted %s in %s" % (count(texts), label))
+    _, code, errors = of("proofs_selftest_wrong", os.path.join(work, "wrong"))
+    if code == 0 or "goals that proofs/ doesn't answer" not in errors:
+        raise AssertionError("a contract that doesn't hold was not refused: exit %s\n%s" % (code, tail(errors, 30)))
+
+
+def merge(into, folder, looked=()):
+    """Put the new results into the file. A row that waits for a look goes in only when somebody names it."""
     results = read_json(into, {})
     results.setdefault("results", {})
     kept, held = [], []
@@ -207,13 +376,14 @@ def merge(into, folder, failed=()):
             continue
         row = read_json(os.path.join(folder, name))
         spec = "%s@%s" % (row["module"], row["version"])
+        if (row["result"] == "failed" or row.get("look")) and spec not in looked:
+            held.append(spec)
+            continue
         if row["result"] == "failed":
-            if spec not in failed:
-                held.append(spec)
-                continue
             row["result"] = "not-with-this-compiler"
-        entry = {k: row[k] for k in ("result", "integrity", "compiler", "date", "assumptions", "contracts", "marks",
-                                     "targets", "unproved_targets") if k in row}
+        entry = {k: row[k] for k in ("result", "integrity", "compiler", "date", "assumptions",
+                                     "dependency_assumptions", "contracts", "marks", "targets",
+                                     "unproved_targets") if k in row}
         entry["run"] = row.get("run")
         results["results"].setdefault(row["module"], {})[row["version"]] = entry
         kept.append(spec)
@@ -230,6 +400,7 @@ def main(argv):
     p.add_argument("--root", default=".")
     p.add_argument("--results", default="site/proofs.json")
     p.add_argument("--limit", type=int, default=30)
+    p.add_argument("--turn", type=int, default=0, help="moves the start along from one run to the next")
     p.add_argument("--only", default="", help="NAME@VERSION, several separated by spaces")
     p.add_argument("--all", action="store_true")
     r = sub.add_parser("run")
@@ -239,23 +410,30 @@ def main(argv):
     r.add_argument("--disk-cache")
     r.add_argument("--run-url")
     r.add_argument("--build-user", help="run Bazel as this user, through sudo")
+    t = sub.add_parser("selftest")
+    for flag in ("--toolchain", "--work"):
+        t.add_argument(flag, required=True)
+    t.add_argument("--disk-cache")
     m = sub.add_parser("merge")
     m.add_argument("--into", default="site/proofs.json")
     m.add_argument("--from", dest="folder", required=True)
-    m.add_argument("--failed", nargs="*", default=[], help="failures that somebody has looked at")
+    m.add_argument("--looked", nargs="*", default=[], help="held rows that somebody has looked at")
     a = ap.parse_args(argv[1:])
     if a.command == "plan":
         results = read_json(os.path.join(a.root, a.results), {})
-        print(json.dumps(plan(a.root, results, min(a.limit, 250), a.only.split(), a.all)))
+        print(json.dumps(plan(a.root, results, min(a.limit, 250), a.only.split(), a.all, a.turn)))
     elif a.command == "run":
         row = run(a.spec, a.root, a.toolchain, a.work, a.disk_cache, a.build_user)
         row["run"] = a.run_url
         with open(a.out, "w") as f:
             json.dump(row, f, indent=1, sort_keys=True)
-        print("%s: %s" % (a.spec, row["result"]))
+        print("%s: %s%s" % (a.spec, row["result"], ", held for a look" if row.get("look") else ""))
+    elif a.command == "selftest":
+        selftest(a.toolchain, a.work, a.disk_cache)
+        print("the self-test passed")
     else:
-        kept, held = merge(a.into, a.folder, a.failed)
-        print("entered %d; failed and held back for a look: %s" % (len(kept), ", ".join(held) or "none"))
+        kept, held = merge(a.into, a.folder, a.looked)
+        print("entered %d; held back for a look: %s" % (len(kept), ", ".join(held) or "none"))
     return 0
 
 

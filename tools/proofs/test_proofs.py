@@ -24,8 +24,23 @@ def registry(root):
     put(root, "security/allowlist.json", {"entries": [
         {"module": "a", "version": "1.1.0", "finding": "hatch-ffi:src/x.rt"},
         {"module": "a", "version": "1.1.0", "finding": "cap-net"},
-        {"module": "b", "version": "0.1.0", "finding": "hatch-axioms:BUILD"}]})
+        {"module": "a", "version": "1.1.0", "finding": "build-local-path:MODULE.bazel"},
+        {"module": "b", "version": "0.1.0", "finding": "hatch-axiom:x.antt"},
+        {"module": "b", "version": "0.1.0", "finding": "hatch-logic:BUILD"},
+        {"module": "b", "version": "0.1.0", "finding": "build-genrule:BUILD"}]})
     put(root, "security/capabilities.json", {"a": {"1.1.0": ["dialect", "net"]}})
+
+
+def text(root, path, value):
+    full = os.path.join(root, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w") as f:
+        f.write(value)
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
 
 
 class Plan(unittest.TestCase):
@@ -37,40 +52,94 @@ class Plan(unittest.TestCase):
                                 "b": {"0.1.0": {"integrity": "sha256-b", "compiler": "older"}}}}
             self.assertEqual(proofs.plan(root, done, 10), ["b@0.1.0"])
             self.assertEqual(proofs.plan(root, done, 10, everything=True), ["a@1.1.0", "b@0.1.0"])
-            self.assertEqual(proofs.plan(root, done, 10, only=["a@1.1.0", "a@1.0.0", "x@1"]), ["a@1.1.0"])
-            self.assertEqual(proofs.plan(root, {}, 1), ["a@1.1.0"])
+            self.assertEqual(proofs.plan(root, done, 10, only=["a@1.1.0"]), ["a@1.1.0"])
 
-    def test_assumptions_are_what_the_scan_knows(self):
+    def test_each_run_starts_further_along(self):
+        with tempfile.TemporaryDirectory() as root:
+            registry(root)
+            self.assertEqual([proofs.plan(root, {}, 1, turn=n) for n in range(3)],
+                             [["a@1.1.0"], ["b@0.1.0"], ["a@1.1.0"]])
+
+    def test_says_so_when_a_named_version_is_not_listed(self):
+        with tempfile.TemporaryDirectory() as root:
+            registry(root)
+            for spec in ("a@1.0.0", "x@1"):
+                with self.assertRaises(ValueError, msg=spec):
+                    proofs.plan(root, {}, 10, only=[spec])
+
+
+class Assumptions(unittest.TestCase):
+    def test_every_hatch_and_what_runs_code(self):
         with tempfile.TemporaryDirectory() as root:
             registry(root)
             self.assertEqual(proofs.assumptions(root, "a", "1.1.0"), ["dialect", "hatch-ffi"])
-            self.assertEqual(proofs.assumptions(root, "b", "0.1.0"), ["hatch-axioms"])
+            self.assertEqual(proofs.assumptions(root, "b", "0.1.0"), ["hatch-axiom", "hatch-logic"])
+            self.assertEqual(proofs.runs_code(root, "a", "1.1.0"), [])
+            self.assertEqual(proofs.runs_code(root, "b", "0.1.0"), ["build-genrule"])
+
+    def test_dependencies_at_the_highest_version_that_is_named(self):
+        with tempfile.TemporaryDirectory() as root:
+            text(root, "modules/top/1/MODULE.bazel",
+                 'bazel_dep(name = "mid", version = "1")\nbazel_dep(name = "leaf", version = "0.9.0")\n'
+                 '# bazel_dep(name = "no", version = "1")\n'
+                 'bazel_dep(name = "no", version = "1", dev_dependency = True)\nbazel_dep(name = "rattle")\n')
+            text(root, "modules/mid/1/MODULE.bazel", 'bazel_dep(version = "0.10.0", name = "leaf")\n'
+                                                     'bazel_dep(name = "platforms", version = "1.0.0")\n')
+            for path in ("modules/leaf/0.9.0", "modules/leaf/0.10.0", "modules/no/1"):
+                text(root, path + "/MODULE.bazel", "")
+            self.assertEqual(proofs.dependencies(root, "top", "1"), {"mid": "1", "leaf": "0.10.0"})
 
 
 class Claims(unittest.TestCase):
-    def test_counts_contracts_and_marks_outside_comments(self):
-        source = b'/* requires */ let a = "requires \\" ensures"; let c = \'"\'; let r = r#"ensures"#;\n' b"#![total]\n// ensures nothing\nfn f() ensures { true } {}\nfn g() requires { true } {}\n"
+    def test_counts_only_the_named_sources_outside_comments_and_strings(self):
+        source = (b'/* requires */ let a = "requires \\" ensures"; let c = \'"\'; let r = r#"ensures"#;\n'
+                  b"#![total]\n// ensures nothing\nfn f() ensures { true } {}\nfn g() requires { true } {}\n")
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w:gz") as tar:
-            info = tarfile.TarInfo("x-1/src/lib.rt")
-            info.size = len(source)
-            tar.addfile(info, io.BytesIO(source))
-            other = tarfile.TarInfo("x-1/src/lib.rs")
-            other.size = len(source)
-            tar.addfile(other, io.BytesIO(source))
-        self.assertEqual(proofs.claims(out.getvalue()), (2, ["total"]))
+            for path in ("x-1/src/lib.rt", "x-1/tests/t.rt", "x-1/src/lib.rs", "other/src/lib.rt"):
+                info = tarfile.TarInfo(path)
+                info.size = len(source)
+                tar.addfile(info, io.BytesIO(source))
+        self.assertEqual(proofs.claims(out.getvalue(), "x-1", {"src/lib.rt", "src/lib.rs"}), (2, ["total"]))
+        self.assertEqual(proofs.claims(out.getvalue(), "x-1", set()), (0, []))
+
+
+def rule(name, stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), proved=True, later=False, tags=()):
+    attributes = [{"name": "proved", "booleanValue": proved}, {"name": "proves_on_build", "booleanValue": not later},
+                  {"name": "tags", "stringListValue": list(tags)},
+                  {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"}]
+    return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": "_library", "definitionStack": list(stack),
+                                               "attribute": attributes}})
+
+
+class Targets(unittest.TestCase):
+    def test_only_rattles_own_rules_and_no_hand_run_ones(self):
+        lines = [rule("good"), rule("off", proved=False), rule("later", later=True), rule("t", tags=["manual"]),
+                 rule("own", stack=["own/defs.bzl:6:16: <toplevel>"]),
+                 rule("relative", stack=["x/external/rattle+/bazel/rules.bzl:1:1: <toplevel>"]),
+                 rule("nested", stack=["/b/external/a+/external/rattle+/bazel/rules.bzl:1:1: <toplevel>"]),
+                 rule("two", stack=["/b/external/a+/d.bzl:1:1: <toplevel>",
+                                    "/b/external/rattle+/bazel/rules.bzl:1:1: <toplevel>"])]
+        self.assertEqual([(n, proved) for n, proved, _ in proofs.built_targets(lines)],
+                         [("good", True), ("off", False), ("later", False)])
+        self.assertEqual(proofs.built_targets(lines)[0][2], ["@a//p:x.rt", "@a//:r.rt"])
+
+    def test_a_label_of_the_module_is_a_path_in_it(self):
+        self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
+        self.assertEqual(proofs.source_path("@@a+//:src/lib.rt", "a"), "src/lib.rt")
+        self.assertIsNone(proofs.source_path("@ab//:x.rt", "a"))
 
 
 class Project(unittest.TestCase):
-    def test_depends_on_the_version_through_the_checkout_without_network(self):
+    def test_depends_on_the_version_through_the_checkout_and_is_read_only_to_others(self):
         with tempfile.TemporaryDirectory() as top:
             work = os.path.join(top, "w")
-            proofs.project(work, top, "/t", "a", "1.1.0", "/c")
-            module = open(os.path.join(work, "MODULE.bazel")).read()
-            rc = open(os.path.join(work, ".bazelrc")).read()
-            self.assertIn('bazel_dep(name = "a", version = "1.1.0")', module)
-            self.assertIn("common --registry=file://%s\n" % top, rc)
-            self.assertIn("--sandbox_default_allow_network=false", rc)
+            settings = proofs.project(work, top, "/t", "a", "1.1.0", "/c")
+            self.assertIn('bazel_dep(name = "a", version = "1.1.0")', read(os.path.join(work, "MODULE.bazel")))
+            self.assertIn("common --registry=file://%s\n" % top, read(settings))
+            self.assertNotEqual(os.path.dirname(settings), work)
+            for path in (work, settings, os.path.join(work, "MODULE.bazel")):
+                self.assertEqual(os.stat(path).st_mode & 0o022, 0, path)
 
     def test_refuses_a_name_that_is_not_one(self):
         for spec in ('a")\nx@1', "a@1\n", "../a@1", "a@", "@1"):
@@ -78,30 +147,26 @@ class Project(unittest.TestCase):
                 proofs.run(spec, "/nowhere", "/t", "/w")
 
 
-class Query(unittest.TestCase):
-    def test_hand_run_targets_are_left_out_and_unproved_ones_counted(self):
-        built = proofs.targets_query("a")
-        self.assertIn("@a//...", built)
-        self.assertIn(r"attr(tags, '\bmanual\b', $all)", built)
-        self.assertIn("attr(proves_on_build, 0, ($all except", proofs.targets_query("a", unproved=True))
-
-
 class Merge(unittest.TestCase):
-    def row(self, folder, module, result):
+    def row(self, folder, module, result, **more):
         put(folder, module + ".json", {"module": module, "version": "1", "result": result, "integrity": "i",
-                                       "compiler": "c", "date": "d", "log": "secret of the log", "run": "u"})
+                                       "compiler": "c", "date": "d", "log": "from the log", "run": "u", **more})
 
-    def test_a_failure_waits_until_somebody_has_looked(self):
+    def test_a_failure_and_a_version_that_runs_code_wait_until_somebody_has_looked(self):
         with tempfile.TemporaryDirectory() as top:
             folder, into = os.path.join(top, "rows"), os.path.join(top, "proofs.json")
             os.makedirs(folder)
             self.row(folder, "good", "proved")
             self.row(folder, "bad", "failed")
-            self.assertEqual(proofs.merge(into, folder), (["good@1"], ["bad@1"]))
-            self.assertNotIn("bad", json.load(open(into))["results"])
-            self.assertNotIn("log", json.load(open(into))["results"]["good"]["1"])
-            proofs.merge(into, folder, failed=["bad@1"])
-            self.assertEqual(json.load(open(into))["results"]["bad"]["1"]["result"], "not-with-this-compiler")
+            self.row(folder, "runs", "proved", look=["build-genrule"])
+            self.assertEqual(proofs.merge(into, folder), (["good@1"], ["bad@1", "runs@1"]))
+            entries = json.loads(read(into))["results"]
+            self.assertEqual(sorted(entries), ["good"])
+            self.assertNotIn("log", entries["good"]["1"])
+            proofs.merge(into, folder, looked=["bad@1", "runs@1"])
+            entries = json.loads(read(into))["results"]
+            self.assertEqual(entries["bad"]["1"]["result"], "not-with-this-compiler")
+            self.assertEqual(entries["runs"]["1"]["result"], "proved")
 
 
 if __name__ == "__main__":
