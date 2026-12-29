@@ -139,6 +139,8 @@ def dependencies(root, name, version):
         with open(os.path.join(root, "modules", module, at, "MODULE.bazel"), encoding="utf-8") as f:
             text = f.read()
         for dep in named_deps(text):
+            if dep[0] == name and version_order(dep[1]) > version_order(version):
+                raise ValueError("%s@%s builds on a newer version of itself: %s" % (name, version, dep[1]))
             if dep in seen or not (NAME.match(dep[0]) and VERSION.match(dep[1])) or not os.path.isfile(
                     os.path.join(root, "modules", dep[0], dep[1], "MODULE.bazel")):
                 continue
@@ -160,7 +162,8 @@ def fetch(url):
 
 
 def count(texts):
-    """(contract clauses, crate marks) in Rattle source texts. Comments and strings are left out."""
+    """(contract clauses, crate marks) in Rattle source texts. Comments and strings are left out. The texts are the
+    files that a proved target lists, so a contract in one that no module takes in is counted too; that is rare."""
     contracts, marks = 0, set()
     for source in texts:
         text = TEXT.sub(b" ", source)
@@ -192,8 +195,9 @@ def source_path(label, name):
 
 
 def built_targets(lines):
-    """(label, proved, source labels) of the libraries and programs that Rattle's own rules made, without the
-    hand-run ones (tests and editing helpers), from a query's `streamed_jsonproto` lines."""
+    """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, without the
+    hand-run ones (tests and editing helpers), from a query's `streamed_jsonproto` lines. `partly`: the target leaves
+    modules out of its proof."""
     out = []
     for line in lines:
         item = json.loads(line)
@@ -209,7 +213,8 @@ def built_targets(lines):
         sources = list(attributes.get("srcs", {}).get("stringListValue", []))
         if attributes.get("root", {}).get("stringValue"):
             sources.append(attributes["root"]["stringValue"])
-        out.append((rule["name"], proved, sources))
+        partly = bool(attributes.get("unproved", {}).get("stringListValue"))
+        out.append((rule["name"], proved, sources, partly))
     return out
 
 
@@ -270,7 +275,7 @@ def measure(work, settings, name, user=None):
     if code != 0 or not targets:
         return targets, code or 1, errors if code != 0 else "no library or program of Rattle's rules found"
     code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going", "--",
-                            *[label for label, _, _ in targets], user=user)
+                            *[target[0] for target in targets], user=user)
     return targets, code, errors
 
 
@@ -297,8 +302,13 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     settings = project(work, root, toolchain, name, version, disk_cache)
     targets, code, errors = measure(work, settings, name, user)
     out["targets"] = len(targets)
-    out["unproved_targets"] = sum(1 for _, proved, _ in targets if not proved)
-    paths = {source_path(label, name) for _, proved, sources in targets if proved for label in sources} - {None}
+    out["unproved_targets"] = sum(1 for _, proved, _, _ in targets if not proved)
+    out["partly_proved_targets"] = sum(1 for _, proved, _, partly in targets if proved and partly)
+    # How Bazel ran the steps, which says whether its sandbox closed the network. For reading the run.
+    ran = re.findall(r"^INFO: \d+ process(?:es)?: .*$", errors, re.M)
+    if ran:
+        out["processes"] = ran[-1]
+    paths = {source_path(label, name) for _, proved, sources, _ in targets if proved for label in sources} - {None}
     out["contracts"], out["marks"] = claims(archive, source.get("strip_prefix", ""), paths)
     if code != 0:
         out["result"] = "failed"
@@ -309,13 +319,14 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     return out
 
 
-def _library_build(name, extra=""):
+def _library_build(name, extra="", srcs='"lib.rt"'):
     return ('load("@rattle//bazel:rules.bzl", "rattle_library")\n\nrattle_library(\n    name = "%s",\n    root = "lib.rt",\n'
-            '    srcs = ["lib.rt"],\n%s    visibility = ["//visibility:public"],\n)\n' % (name, extra))
+            '    srcs = [%s],\n%s    visibility = ["//visibility:public"],\n)\n' % (name, srcs, extra))
 
 
 _CONTRACT = "pub fn same(x: u32) -> u32\n    ensures { result ≡ x }\n{\n    %s\n}\n"
-# `selftest` writes these: a module with a proved target, two whose contracts a plain build doesn't check, and a rule
+# `selftest` writes these: a module with a proved target, two whose contracts a plain build doesn't check, one that
+# leaves a module with a false contract out of its proof, and a rule
 # of its own under the name that Rattle gives its libraries; and a module whose contract does not hold.
 SELFTEST = {
     "good/MODULE.bazel": 'module(name = "proofs_selftest", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
@@ -325,6 +336,9 @@ SELFTEST = {
     "good/unproved/lib.rt": _CONTRACT % "x",
     "good/later/BUILD.bazel": _library_build("later", "    proves_on_build = False,\n"),
     "good/later/lib.rt": _CONTRACT % "x",
+    "good/partly/BUILD.bazel": _library_build("partly", '    unproved = ["part"],\n', '"lib.rt", "part.rt"'),
+    "good/partly/lib.rt": "#![total]\n\npub mod part;\n",
+    "good/partly/part.rt": _CONTRACT % "x.saturating_add(1)",
     "good/own/BUILD.bazel": 'load(":defs.bzl", "lookalike")\n\nlookalike(name = "own")\n',
     "good/own/defs.bzl": "def _impl(ctx):\n    return []\n\n_library = rule(implementation = _impl)\n\n"
                          "def lookalike(name):\n    _library(name = name)\n",
@@ -350,11 +364,14 @@ def selftest(toolchain, work, disk_cache=None):
         return measure(inner, settings, name)
 
     targets, code, errors = of("proofs_selftest", here)
-    seen = {label.split("//", 1)[1]: proved for label, proved, _ in targets}
-    expected = {"proved:proved": True, "unproved:unproved": False, "later:later": False}
+    seen = {label.split("//", 1)[1]: (proved, partly) for label, proved, _, partly in targets}
+    expected = {"proved:proved": (True, False), "unproved:unproved": (False, False), "later:later": (False, False),
+                "partly:partly": (True, True)}
     if code != 0 or seen != expected:
         raise AssertionError("the self-test saw %s, build exit %s\n%s" % (seen, code, tail(errors, 30)))
-    for label, proved, sources in targets:
+    for label, proved, sources, partly in targets:
+        if partly:
+            continue
         texts = []
         for path in {source_path(s, "proofs_selftest") for s in sources} - {None}:
             with open(os.path.join(here, path), "rb") as f:
@@ -383,7 +400,7 @@ def merge(into, folder, looked=()):
             row["result"] = "not-with-this-compiler"
         entry = {k: row[k] for k in ("result", "integrity", "compiler", "date", "assumptions",
                                      "dependency_assumptions", "contracts", "marks", "targets",
-                                     "unproved_targets") if k in row}
+                                     "unproved_targets", "partly_proved_targets", "look") if k in row}
         entry["run"] = row.get("run")
         results["results"].setdefault(row["module"], {})[row["version"]] = entry
         kept.append(spec)
@@ -428,6 +445,8 @@ def main(argv):
         with open(a.out, "w") as f:
             json.dump(row, f, indent=1, sort_keys=True)
         print("%s: %s%s" % (a.spec, row["result"], ", held for a look" if row.get("look") else ""))
+        if row.get("processes"):
+            print("| " + row["processes"])
     elif a.command == "selftest":
         selftest(a.toolchain, a.work, a.disk_cache)
         print("the self-test passed")

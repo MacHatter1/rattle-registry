@@ -88,6 +88,10 @@ class Assumptions(unittest.TestCase):
             for path in ("modules/leaf/0.9.0", "modules/leaf/0.10.0", "modules/no/1"):
                 text(root, path + "/MODULE.bazel", "")
             self.assertEqual(proofs.dependencies(root, "top", "1"), {"mid": "1", "leaf": "0.10.0"})
+            text(root, "modules/leaf/0.10.0/MODULE.bazel", 'bazel_dep(name = "top", version = "2")\n')
+            text(root, "modules/top/2/MODULE.bazel", "")
+            with self.assertRaises(ValueError):
+                proofs.dependencies(root, "top", "1")
 
 
 class Claims(unittest.TestCase):
@@ -104,9 +108,10 @@ class Claims(unittest.TestCase):
         self.assertEqual(proofs.claims(out.getvalue(), "x-1", set()), (0, []))
 
 
-def rule(name, stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), proved=True, later=False, tags=()):
+def rule(name, stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), proved=True, later=False, tags=(),
+         unproved=()):
     attributes = [{"name": "proved", "booleanValue": proved}, {"name": "proves_on_build", "booleanValue": not later},
-                  {"name": "tags", "stringListValue": list(tags)},
+                  {"name": "tags", "stringListValue": list(tags)}, {"name": "unproved", "stringListValue": list(unproved)},
                   {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"}]
     return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": "_library", "definitionStack": list(stack),
                                                "attribute": attributes}})
@@ -120,9 +125,10 @@ class Targets(unittest.TestCase):
                  rule("nested", stack=["/b/external/a+/external/rattle+/bazel/rules.bzl:1:1: <toplevel>"]),
                  rule("two", stack=["/b/external/a+/d.bzl:1:1: <toplevel>",
                                     "/b/external/rattle+/bazel/rules.bzl:1:1: <toplevel>"])]
-        self.assertEqual([(n, proved) for n, proved, _ in proofs.built_targets(lines)],
+        self.assertEqual([(n, proved) for n, proved, _, _ in proofs.built_targets(lines)],
                          [("good", True), ("off", False), ("later", False)])
-        self.assertEqual(proofs.built_targets(lines)[0][2], ["@a//p:x.rt", "@a//:r.rt"])
+        self.assertEqual(proofs.built_targets(lines)[0][2:], (["@a//p:x.rt", "@a//:r.rt"], False))
+        self.assertTrue(proofs.built_targets([rule("some", unproved=["m"])])[0][3])
 
     def test_a_label_of_the_module_is_a_path_in_it(self):
         self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
@@ -167,6 +173,7 @@ class Merge(unittest.TestCase):
             entries = json.loads(read(into))["results"]
             self.assertEqual(entries["bad"]["1"]["result"], "not-with-this-compiler")
             self.assertEqual(entries["runs"]["1"]["result"], "proved")
+            self.assertEqual(entries["runs"]["1"]["look"], ["build-genrule"])
 
 
 if __name__ == "__main__":

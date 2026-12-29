@@ -150,9 +150,16 @@ jobs:
           # in its own folders and in the temporary ones, and nowhere else; the job stops if that isn't so.
           closed=(-path /proc -o -path /sys -o -path /dev -o -path /tmp -o -path /var/tmp)
           sudo find / \( "${closed[@]}" \) -prune -o \( -type f -o -type d \) -perm -0002 -exec chmod o-w {} + 2>/dev/null || true
-          left=$(sudo -u builder find / \( "${closed[@]}" -o -path /home/builder \) -prune \
-              -o \( -type f -o -type d \) -writable -print 2>/dev/null || true)
-          sudo -u builder test -w /home/builder
+          writable() {
+              sudo -u builder find / \( "${closed[@]}" -o -path /home/builder \) -prune \
+                  -o \( -type f -o -type d \) -writable -print 2>/dev/null || true
+          }
+          # An empty list counts only if the search finds what there is: first one open file that we put there.
+          sudo install -m 666 /dev/null /var/lib/proofs-open
+          found=$(writable)
+          sudo rm /var/lib/proofs-open
+          if [[ $found != /var/lib/proofs-open ]]; then printf 'Expected the one open file, got:\n%s\n' "$found"; exit 1; fi
+          left=$(writable)
           if [[ -n $left ]]; then printf 'The build user can still write:\n%s\n' "$left"; exit 1; fi
           python3 tools/proofs/proofs.py run "$SPEC" --root /tmp/proof/registry --toolchain /tmp/proof/source/rattle \
               --work /tmp/proof/work --disk-cache /tmp/proof/cache --build-user builder \
