@@ -114,8 +114,9 @@ entry here is wrong, the validator does not build.
 **Release assets, not auto-generated tarballs.** GitHub's
 `/archive/refs/tags/*.tar.gz` URLs are not guaranteed byte-stable — recompression
 has changed their hashes before, which would break every pinned integrity at once.
-Entries here point at uploaded release assets. An author can still replace one unless their repository makes releases
-immutable, and the recorded integrity hash then refuses the new bytes.
+Entries here point at uploaded release assets. The releases that this repository publishes from 29 December 2026 on are
+immutable. An older one, or an author's where their repository doesn't make releases immutable, can still be replaced;
+the recorded integrity hash then refuses the new bytes.
 
 **Versions are never rewritten.** A published `modules/<name>/<version>/` is
 immutable; to fix a bad release, publish a new version and open an issue that asks
