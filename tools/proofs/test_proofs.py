@@ -109,12 +109,12 @@ class Claims(unittest.TestCase):
 
 
 def rule(name, stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), proved=True, later=False, tags=(),
-         unproved=()):
+         unproved=(), needs=()):
     attributes = [{"name": "proved", "booleanValue": proved}, {"name": "proves_on_build", "booleanValue": not later},
                   {"name": "tags", "stringListValue": list(tags)}, {"name": "unproved", "stringListValue": list(unproved)},
                   {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"}]
     return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": "_library", "definitionStack": list(stack),
-                                               "attribute": attributes}})
+                                               "attribute": attributes, "ruleInput": list(needs)}})
 
 
 class Targets(unittest.TestCase):
@@ -129,6 +129,21 @@ class Targets(unittest.TestCase):
                          [("good", True), ("off", False), ("later", False)])
         self.assertEqual(proofs.built_targets(lines)[0][2:], (["@a//p:x.rt", "@a//:r.rt"], False))
         self.assertTrue(proofs.built_targets([rule("some", unproved=["m"])])[0][3])
+
+    def test_leaves_out_test_and_example_folders(self):
+        lines = [rule("@a//:a"), rule("@a//lib/testing:b"), rule("@a//tests/cases:cases"), rule("@a//x/examples:e"),
+                 rule("@a//:tests")]
+        self.assertEqual([t[0] for t in proofs.built_targets(lines)], ["@a//:a", "@a//lib/testing:b", "@a//:tests"])
+
+    def test_keeps_what_a_kept_target_needs_over_several_steps(self):
+        alias = json.dumps({"type": "RULE", "rule": {"name": "@a//:via", "ruleClass": "alias",
+                                                     "ruleInput": ["@a//testdata:helper"]}})
+        lines = [rule("@a//:a", needs=["@a//:via", "@a//:r.rt", "@a//:a.tests"]), rule("@a//:a.tests", tags=["manual"]), alias,
+                 rule("@a//testdata:helper", proved=False, needs=["@a//tests:deeper"]),
+                 rule("@a//tests:deeper", tags=["manual"]), rule("@a//tests:alone", proved=False),
+                 rule("@a//:hand", tags=["manual"], needs=["@a//examples:e"]), rule("@a//examples:e")]
+        self.assertEqual([(t[0], t[1]) for t in proofs.built_targets(lines)],
+                         [("@a//:a", True), ("@a//testdata:helper", False), ("@a//tests:deeper", True)])
 
     def test_a_label_of_the_module_is_a_path_in_it(self):
         self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
@@ -151,6 +166,13 @@ class Project(unittest.TestCase):
         for spec in ('a")\nx@1', "a@1\n", "../a@1", "a@", "@1"):
             with self.assertRaises(ValueError, msg=spec):
                 proofs.run(spec, "/nowhere", "/t", "/w")
+
+
+class Why(unittest.TestCase):
+    def test_keeps_the_errors_that_the_end_of_the_output_would_drop(self):
+        out = proofs.why("ERROR: //:a failed\n" + "[1 / 2] ...\n" * 100 + "::add-mask::x")
+        self.assertIn("| ERROR: //:a failed", out)
+        self.assertTrue(all(line.startswith("| ") for line in out.split("\n")))
 
 
 class Merge(unittest.TestCase):
