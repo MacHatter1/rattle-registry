@@ -167,6 +167,18 @@ def beside_the_data(paths, owner):
     return [text + " Changes to modules have to come without others: put these in a pull request of their own."], []
 
 
+def headline(paths, info):
+    """What a passing status says besides its counts: "" if there is nothing."""
+    said = []
+    beside = [p for p in paths if p != MODULE_LIST and not within(p, DATA_PATHS)]
+    if beside:
+        run = sum(map(hosted, beside))
+        said.append("changes %s outside the data%s" % (plural(len(beside), "file"), ", %d run by CI" % run if run else ""))
+    if (info or {}).get("accepted"):
+        said.append("accepts findings itself")
+    return ", ".join(said)
+
+
 def plan_pr(pr, paths, main_sha, main_key, pr_key):
     """What to build, what to run and what to say, for one pull request revision
     that changes these paths. They come from git (Checker.trees), because GitHub's
@@ -218,6 +230,7 @@ def plan_pr(pr, paths, main_sha, main_key, pr_key):
     plan["main_sha"] = main_sha
     plan["mergeable"] = pr.get("mergeable")
     plan["problems"], plan["notes"] = problems, notes
+    plan["paths"] = paths
     return plan
 
 
@@ -2887,6 +2900,7 @@ class Checker:
         self.script = script if script is not None else remote_script()
         self._me = None
         self.broke = False  # did this program itself fail in a check, or a write to GitHub?
+        self.unposted = set()  # (target, sha) whose comment is still due after a refusal
         self._authors = {}  # {pull request: its author's id}, for those that share their author's place in the queue
         self._bcr = None
 
@@ -2951,12 +2965,15 @@ class Checker:
             owners = ",".join(sorted(members))
             if len(members) > 1:
                 state, numbers = self.shared_state(sha, target if running else None)
-                if self.last_status(sha) == (owners, state):
-                    return
                 desc = "Shared commit: %s for %s%s of %d open pull requests" % (
                     state, ", ".join("#%d" % n for n in numbers[:5]),
                     " and %d more" % (len(numbers) - 5) if numbers[5:] else "", len(members))
                 url = None
+            withheld = state == "success" and any((t, sha) in self.unposted for t in members)
+            if withheld:
+                state, desc, url = "error", "the report could not be posted: " + desc, None
+            if (len(members) > 1 or withheld) and self.last_status(sha) == (owners, state):
+                return
             if self.writes(sha) >= MAX_STATUSES:
                 if (self.last_status(sha) or [None, None])[1] == "error":
                     return
@@ -3097,6 +3114,7 @@ class Checker:
         elif status and url and not comment and not self.comment_matches(target, body, url):
             self.log("%s %s: could not confirm the comment, sending status without a link" % (target, sha[:7]))
             url = None
+        self.unposted.discard((target, sha))
         if comment:
             pr = int(target.split("/")[1])
             # A single editable comment serves all revisions. Even a write whose reply goes missing
@@ -3116,6 +3134,12 @@ class Checker:
             except Exception as e:  # noqa: BLE001 - a GitHub failure must not turn a verdict into a new check
                 self.log("%s %s: comment still due (%s)" % (target, sha[:7], type(e).__name__))
                 moved = isinstance(e, Moved)
+                if create and not moved:
+                    self.unposted.add((target, sha))
+                    if state == "success" and not status:  # due again
+                        with self.db:
+                            self.db.execute("UPDATE reports SET need_status=1 WHERE target=? AND sha=?", key)
+                        status = True
             else:
                 with self.db:
                     if reply is not None:
@@ -3130,9 +3154,10 @@ class Checker:
             except Exception as e:  # noqa: BLE001
                 self.log("%s %s: status still due (%s)" % (target, sha[:7], type(e).__name__))
             else:
-                with self.db:
-                    self.db.execute("UPDATE reports SET need_status=0 WHERE target=? AND sha=?", key)
-                status = False
+                if key not in self.unposted or state != "success":  # else success is still to be posted
+                    with self.db:
+                        self.db.execute("UPDATE reports SET need_status=0 WHERE target=? AND sha=?", key)
+                    status = False
         if comment or status:
             # A later run tries again, but if GitHub goes on refusing, the service has to show it. A pull request that
             # moved is no refusal.
@@ -3627,6 +3652,9 @@ class Checker:
                 self.log("main: %s" % printable(line))
         if removed and state != "error":
             desc = "removes %s%s; %s" % (", ".join(removed[:2]), " and %d more" % (len(removed) - 2) if removed[2:] else "", desc)
+        said = headline(plan.get("paths") or (), plan.get("merge_info")) if pr is not None else ""
+        if state == "success" and said:
+            desc += "; " + said
         if self.dry_run:
             self.log(comment_body(plan, state, desc, notes, blocks, sections))
             return state
