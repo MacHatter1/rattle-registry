@@ -141,9 +141,8 @@ common --registry=https://bcr.bazel.build</code></pre>
   <h2>How entries are trusted</h2>
   <p>
     A registry whose integrity hashes are wrong is worse than no registry: Bazel
-    refuses the download and the failure reads as a network problem, which sends
-    whoever hits it looking in entirely the wrong place. So nothing here is taken
-    on faith. Every entry gets every check on every pull request and every push
+    refuses the download and every build that needs it stops. So nothing here is
+    taken on faith. Every entry gets every check on every pull request and every push
     &mdash; the recorded hash against the actual bytes, the declared name and
     version against the archive&rsquo;s own <code>MODULE.bazel</code>, that file
     byte-for-byte against the copy stored beside the entry, and the

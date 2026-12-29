@@ -168,7 +168,10 @@ either: change it to `AGENTS.md` in the repository, not only in the archive.
   main's. A finding that main's own data also has counts against it only if it
   is about something that it changes. No pull request, not even the owner's, may
   change the files of a version that is on `main`, except for the `url` in its
-  `source.json`. A module on `main` may only be changed by its `maintainers` in
+  `source.json`. Bazel's lockfile holds a hash of that file, so even this change
+  stops a project that has a lockfile, on a machine that hasn't cached the old
+  file, until the file's line is taken out of the lockfile. A module on `main`
+  may only be changed by its `maintainers` in
   `metadata.json`, the owner of its `repo`, and the registry's owner, and only
   the last may remove a version.
   The comment lists changes outside the data paths. A pull request from

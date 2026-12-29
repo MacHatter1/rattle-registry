@@ -44,7 +44,8 @@ done
 # --- .bazelrc -------------------------------------------------------------
 #
 # Order is lookup order, so this registry goes first and the central registry
-# stays for rules_cc and friends. An existing line for either is left alone.
+# stays for rules_cc and friends. Bazel asks them in this order for each version
+# by itself. An existing line for either is left alone.
 
 touch .bazelrc
 added_rc=0
