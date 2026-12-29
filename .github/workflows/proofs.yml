@@ -3,7 +3,8 @@
 # ordinary pull request.
 #
 # The `prove` jobs build third-party code. They have reading rights alone and no secret, one machine for one version,
-# they save no cache, and the build runs as a user of its own. The compiler and the standard library's proofs are made by jobs that see none of it.
+# they save no cache, and the build runs as a user of its own, which the firewall cuts off from the network once Bazel has
+# fetched and before it compiles or proves. The compiler and the standard library's proofs are made by jobs that see none of it.
 name: proofs
 
 on:
