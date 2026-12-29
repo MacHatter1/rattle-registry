@@ -2030,6 +2030,63 @@ pub const MARK_TOTAL: u8 = 1;
 pub const MARK_DERIVES: u8 = 2;
 pub const MARK_NEVER_PANICS: u8 = 3;
 
+fn path_at(toks: &Vec<Token>, k: usize) -> bool {
+    is_mark(toks, k, ":") && is_mark(toks, k.saturating_add(1), ":")
+}
+
+/// What a path through `std` can reach.
+fn std_reach(toks: &Vec<Token>, k: usize) -> bool {
+    is_mark(toks, k, "fs") || is_mark(toks, k, "net") || is_mark(toks, k, "process")
+        || is_mark(toks, k, "env") || is_mark(toks, k, "io") || is_mark(toks, k, "os")
+        || is_mark(toks, k, "signal")
+}
+
+/// Is `std` bound to another name, or completed by a macro's variable? Then a
+/// path to IO need not be written `std::`, and the other name isn't followed.
+fn renamed_std(toks: &Vec<Token>) -> bool {
+    // For each open `{`: did `std::` stand before it?
+    let mut groups: Vec<bool> = Vec::new();
+    let mut k: usize = 0;
+    for _token in toks.iter() {
+        let next = k.saturating_add(1);
+        if is_mark(toks, k, "{") {
+            let after_std = k >= 3 && path_at(toks, k.saturating_sub(2))
+                && is_mark(toks, k.saturating_sub(3), "std");
+            groups.push(after_std);
+        } else if is_mark(toks, k, "}") {
+            let _closed = groups.pop();
+        } else if is_mark(toks, k, "self") && is_mark(toks, next, "as") {
+            if let Some(top) = groups.pop() {
+                groups.push(top);
+                if top {
+                    return true;
+                }
+            }
+        } else if is_mark(toks, k, "std") {
+            // `use std as s`, `use ::std as s`, `extern crate std as s`.
+            let rooted = k >= 2 && path_at(toks, k.saturating_sub(2));
+            let back: usize = if rooted { 3 } else { 1 };
+            if is_mark(toks, next, "as") && k >= back {
+                let before = k.saturating_sub(back);
+                if is_mark(toks, before, "use") || is_mark(toks, before, "crate")
+                    || is_mark(toks, before, "{") || is_mark(toks, before, ",")
+                {
+                    return true;
+                }
+            }
+            if path_at(toks, next) && is_mark(toks, k.saturating_add(3), "$") {
+                return true;
+            }
+        } else if is_mark(toks, k, "$") && !is_mark(toks, next, "crate")
+            && path_at(toks, k.saturating_add(2)) && std_reach(toks, k.saturating_add(4))
+        {
+            return true;
+        }
+        k = next;
+    }
+    false
+}
+
 pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
     let stripped = strip_rust(data, false);
     let st = stripped.as_slice();
@@ -2043,21 +2100,22 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
     let ffi_process = ffi && any_word(st, &["posix_spawn", "posix_spawnp", "fork", "vfork", "execve", "execv", "execvp", "system", "popen", "kill"]);
     let ffi_net = ffi && any_word(st, &["socket", "connect", "bind", "accept", "sendto", "recvfrom"]);
     let ffi_fs = ffi && any_word(st, &["open", "openat", "creat", "unlink", "unlinkat", "rename", "renameat", "mkdir", "rmdir"]);
+    let hidden = renamed_std(&tokens(data));
     let caps = Caps {
         dialect: rs || contains(c, "#![dialect(Rust)]".as_bytes()),
         unsafe_: has_word(st, "unsafe".as_bytes()) || ffi || contains(c, "intrinsics::".as_bytes()),
-        fs: ffi_fs || contains(c, "std::fs".as_bytes()) || contains(c, "std::os::fd".as_bytes())
+        fs: hidden || ffi_fs || contains(c, "std::fs".as_bytes()) || contains(c, "std::os::fd".as_bytes())
             || contains(c, "std::os::unix::fs".as_bytes()),
-        net: ffi_net || contains(c, "std::net".as_bytes()) || contains(c, "std::os::unix::net".as_bytes()),
-        process: ffi_process || (contains(c, "std::process".as_bytes())
+        net: hidden || ffi_net || contains(c, "std::net".as_bytes()) || contains(c, "std::os::unix::net".as_bytes()),
+        process: hidden || ffi_process || (contains(c, "std::process".as_bytes())
             && (has_word(st, "Command".as_bytes()) || has_word(st, "Child".as_bytes())
                 || has_word(st, "Stdio".as_bytes())))
             || contains(c, "std::signal".as_bytes()),
-        env: contains(c, "std::env".as_bytes()),
-        os: contains(c, "std::os::linux".as_bytes()) || contains(c, "std::os::raw".as_bytes())
+        env: hidden || contains(c, "std::env".as_bytes()),
+        os: hidden || contains(c, "std::os::linux".as_bytes()) || contains(c, "std::os::raw".as_bytes())
             || contains(c, "std::os::unix::process".as_bytes())
             || contains(c, "std::os::unix::io".as_bytes()),
-        io: contains(c, "#[unconfined]".as_bytes()) || contains(c, "std::io".as_bytes()),
+        io: hidden || contains(c, "#[unconfined]".as_bytes()) || contains(c, "std::io".as_bytes()),
     };
     let sq = squeeze(st);
     let mark = if rs {

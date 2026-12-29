@@ -1495,6 +1495,44 @@ def call_value(call, key):
     return b""
 
 
+# What a path through `std` can reach.
+STD_REACH = (b"fs", b"net", b"process", b"env", b"io", b"os", b"signal")
+
+
+def renamed_std(toks):
+    """Is `std` bound to another name, or completed by a macro's variable? Then a
+    path to IO need not be written `std::`, and the other name isn't followed."""
+    marks = [None if string else text for string, text in toks]
+
+    def at(i):
+        return marks[i] if 0 <= i < len(marks) else None
+
+    def path(i):
+        return at(i) == b":" and at(i + 1) == b":"
+
+    # For each open `{`: did `std::` stand before it?
+    groups = []
+    for i, mark in enumerate(marks):
+        if mark == b"{":
+            groups.append(path(i - 2) and at(i - 3) == b"std")
+        elif mark == b"}":
+            if groups:
+                groups.pop()
+        elif mark == b"self" and at(i + 1) == b"as":
+            if groups and groups[-1]:
+                return True
+        elif mark == b"std":
+            # `use std as s`, `use ::std as s`, `extern crate std as s`.
+            before = i - 3 if path(i - 2) else i - 1
+            if at(i + 1) == b"as" and at(before) in (b"use", b"crate", b"{", b","):
+                return True
+            if path(i + 1) and at(i + 3) == b"$":
+                return True
+        elif mark == b"$" and at(i + 1) != b"crate" and path(i + 2) and at(i + 4) in STD_REACH:
+            return True
+    return False
+
+
 def capabilities(rel, data):
     caps = set()
     if is_rust(rel):
@@ -1520,6 +1558,8 @@ def capabilities(rel, data):
         caps.add("os")
     if b"#[unconfined]" in code or b"std::io" in code:
         caps.add("io")
+    if renamed_std(tokens(data)):
+        caps.update(("fs", "net", "process", "env", "os", "io"))
     hatches = set()
     if b'extern"' in code or b"externfn" in code or b"asmfn" in code:
         hatches.add("hatch-ffi")

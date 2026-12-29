@@ -210,6 +210,25 @@ def main(out):
                   "absent": ["text-odd-bytes:data/picture.bin"], "ci": True})
     cases[-1]["expect"].append("binary:data/picture.bin")
 
+    # 2b'. `std` under another name, or completed by a macro: the path to IO is
+    #      then not written `std::`, so the file gets all that `std` reaches.
+    every = ["cap-fs", "cap-net", "cap-process", "cap-env", "cap-os", "cap-io"]
+    for tag, source in (
+            ("renamed", "use std as s;\npub fn f() { let _ = s::net::TcpStream::connect(\"x\"); }\n"),
+            ("rooted", "extern crate std as s;\n"),
+            ("grouped", "use std::{self as s, vec::Vec};\n"),
+            ("completed", "macro_rules! m { ($a:ident) => { std::$a::args() }; }\n"),
+            ("variable", "macro_rules! m { ($p:ident) => { $p::net::UdpSocket }; }\n")):
+        name = "fx_std_" + tag
+        lib = "#![total]\n" + source
+        cases.append({"name": "std " + tag, "fixtures": [write(name, "1.0.0", tar_bytes(name + "-1.0.0", base(name, "1.0.0", lib)))],
+                      "expect": list(every), "ci": True})
+    # What only looks like it: a variable called `std`, a cast, `$crate`.
+    lib = ("#![total]\npub fn f(std: u32) -> u64 { let x = std as u64; x }\n"
+           "macro_rules! m { () => { $crate::env::f() }; }\nuse std::{vec::Vec as V};\n")
+    cases.append({"name": "std by its own name", "fixtures": [write("fx_std_own", "1.0.0", tar_bytes("fx_std_own-1.0.0", base("fx_std_own", "1.0.0", lib)))],
+                  "expect": [], "absent": every, "pass": True, "ci": True})
+
     # 2c. The same files under names in another case, which a disk that ignores
     #     case opens as the real ones. Here src/LIB.RT is also a crate root
     #     without the mark the catalogue claims.
