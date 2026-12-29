@@ -245,7 +245,8 @@ def built_targets(lines):
 
 def project(work, root, toolchain, name, version, disk_cache=None, local=None, beside=None):
     """A project that depends on the one version, through this checkout as its registry (or on the folder `local`).
-    `beside` has more folders, by module name, that stand for dependencies of it. Returns its Bazel settings file. Project and settings are ours, and the build's user can only read them."""
+    `beside` has more folders, by module name, that stand for dependencies of it. Returns its Bazel settings file.
+    Project and settings are ours, and the build's user can only read them."""
     os.makedirs(work)
     with open(os.path.join(work, "MODULE.bazel"), "w") as f:
         f.write('module(name = "proof_consumer")\n\n')
@@ -312,6 +313,15 @@ def registry_modules(root):
     return {tuple(path.split(os.sep)[-3:-1]): path for path in found}
 
 
+def named_in_module(path, spec):
+    """[what a person should hear] about the MODULE.bazel at `path`, the one of `spec`. Bazel's graph leaves out an
+    extension that nothing is taken from, though its code can run. A MODULE.bazel loads nothing, so it can't use one
+    without writing one of these names, under whatever name it calls it then."""
+    with open(path, "rb") as f:
+        used = re.search(rb"use_extension|use_repo_rule", f.read())
+    return ["%s: MODULE.bazel uses an extension or a repository rule" % spec] if used else []
+
+
 def graph_answers(graph, name, ours):
     """(listed dependencies as {name: version}, what could run) from Bazel's resolved module graph of a project that
     depends on the module `name` and on rattle. What rattle brings by itself is not the module's doing. `ours` is as
@@ -325,6 +335,8 @@ def graph_answers(graph, name, ours):
             walk(below)
 
     walk(graph)
+    if not any(node["name"] == name for node in nodes.values()):
+        raise RuntimeError("Bazel's graph has no %s in it" % name)
     brought, todo = set(), [k for k, n in nodes.items() if n["name"] == "rattle"]
     while todo:
         key = todo.pop()
@@ -341,11 +353,7 @@ def graph_answers(graph, name, ours):
             continue
         if node["name"] != name:
             deps[node["name"]] = node["version"]
-        # Bazel's graph leaves out an extension that nothing is taken from, though its code can run. A MODULE.bazel
-        # loads nothing, so it can't use one without writing one of these names, under whatever name it calls it then.
-        with open(ours[at], "rb") as f:
-            if re.search(rb"use_extension|use_repo_rule", f.read()):
-                runs.append("%s@%s: MODULE.bazel uses an extension or a repository rule" % at)
+        runs.extend(named_in_module(ours[at], "%s@%s" % at))
     return deps, runs
 
 
@@ -474,6 +482,10 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     deps = sorted(dependencies(root, name, version).items())
     out["dependency_assumptions"] = {"%s@%s" % d: assumptions(root, *d) for d in deps if assumptions(root, *d)}
     look = runs_code(root, name, version) + ["%s@%s: %s" % (d + (kind,)) for d in deps for kind in runs_code(root, *d)]
+    # Read before Bazel runs, so that nothing a version runs has a say in it. Bazel's graph is asked too, for the
+    # dependencies that the text doesn't name.
+    ours = registry_modules(root)
+    look += [say for d in [(name, version)] + deps for say in named_in_module(ours[d], "%s@%s" % d)]
     archive = fetch(source["url"])
     algorithm, _, wanted = source["integrity"].partition("-")
     if algorithm not in ("sha256", "sha384", "sha512") or base64.b64encode(
@@ -483,12 +495,12 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     shutil.rmtree(work, ignore_errors=True)
     settings = project(work, root, toolchain, name, version, disk_cache)
     found = {}
-    targets, code, errors = measure(work, settings, name, user, registry_modules(root), found)
+    targets, code, errors = measure(work, settings, name, user, ours, found)
     # The allowlist says what the scan read in the text; Bazel says what is so. A row gets both, so it only gets stricter.
     out["assumptions"] = sorted(set(out["assumptions"]) | found.get("assumptions", set()))
     for spec, more in found.get("dependency_assumptions", {}).items():
         out["dependency_assumptions"][spec] = sorted(set(out["dependency_assumptions"].get(spec, [])) | more)
-    look += found.get("runs", [])
+    look += [say for say in found.get("runs", []) if say not in look]
     if look:
         out["look"] = look
     out["targets"] = len(targets)

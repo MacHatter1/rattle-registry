@@ -192,6 +192,8 @@ class BazelAnswers(unittest.TestCase):
                                 "dep@1.2: MODULE.bazel uses an extension or a repository rule",
                                 "depends on other@2.0, which is not in this registry",
                                 "depends on outside@3.0, which is not in this registry"])
+        with self.assertRaisesRegex(RuntimeError, "no a in it"):
+            proofs.graph_answers(self.node("<root>", [rattle]), "a", {})
 
     def test_the_rules_say_what_is_taken_for_granted_however_it_is_spelled(self):
         def line(name, cls="_library", stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), **values):
