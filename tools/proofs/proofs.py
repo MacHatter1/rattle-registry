@@ -270,6 +270,12 @@ def tail(text, lines):
     return "\n".join("| " + line for line in text.rstrip().split("\n")[-lines:])
 
 
+def why(errors):
+    """What somebody needs to see first: what Bazel and the compiler call an error, then how it ended."""
+    named = [line for line in errors.split("\n") if line.startswith(("ERROR:", "error"))][:20]
+    return tail("\n".join(named), 20) + "\n| ...\n" + tail(errors, 20)
+
+
 def measure(work, settings, name, user=None):
     """(targets, exit code, errors) of the module `name` as the project in `work` sees it."""
     # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
@@ -319,7 +325,7 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     out["contracts"], out["marks"] = claims(archive, source.get("strip_prefix", ""), paths)
     if code != 0:
         out["result"] = "failed"
-        out["log"] = tail(errors, 40)
+        out["log"] = why(errors)
         return out
     some_proved = out["unproved_targets"] < out["targets"]
     out["result"] = "proved" if some_proved and (out["contracts"] or out["marks"]) else "builds"

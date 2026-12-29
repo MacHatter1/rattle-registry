@@ -158,6 +158,13 @@ class Project(unittest.TestCase):
                 proofs.run(spec, "/nowhere", "/t", "/w")
 
 
+class Why(unittest.TestCase):
+    def test_keeps_the_errors_that_the_end_of_the_output_would_drop(self):
+        out = proofs.why("ERROR: //:a failed\n" + "[1 / 2] ...\n" * 100 + "::add-mask::x")
+        self.assertIn("| ERROR: //:a failed", out)
+        self.assertTrue(all(line.startswith("| ") for line in out.split("\n")))
+
+
 class Merge(unittest.TestCase):
     def row(self, folder, module, result, **more):
         put(folder, module + ".json", {"module": module, "version": "1", "result": result, "integrity": "i",
