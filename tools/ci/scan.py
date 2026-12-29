@@ -590,7 +590,7 @@ def is_ident(c):
     return (48 <= c <= 57) or (65 <= c <= 90) or (97 <= c <= 122) or c == 95 or c >= 128
 
 
-CODE, LINE, BLOCK, STR, RAWOPEN, RAW, RAWCLOSE, CHARESC, TRIPLE = range(9)
+CODE, LINE, STR, TRIPLE = range(4)
 
 
 def at(s, i):
@@ -598,113 +598,231 @@ def at(s, i):
 
 
 def utf8_len(lead):
-    if lead >= 240:
-        return 4
-    if lead >= 224:
-        return 3
-    if lead >= 192:
-        return 2
-    return 1
+    # As the compiler counts it, also for a byte that leads nothing.
+    return 1 if lead < 0x80 else 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
 
 
-def strip_rust(text):
-    """Remove // and nested /* */ comments, and the contents of string and
-    char literals, one byte at a time. A literal survives as "" or ''."""
-    out = bytearray()
-    mode = CODE
-    depth = hashes = seen = 0
-    i = 0
+# The compiler's white space. A vertical tab is not among them.
+WHITE = (9, 10, 12, 13, 32)
+
+# What a piece of source is.
+# A MARK is the `r#` of a raw name: code, but no part of the name. A LONE is a
+# quote that never closes.
+SPACE, COMMENT, STRING, CHARACTER, MARK, LONE, OTHER = range(7)
+
+# The compiler reads to the end of the file for each lone quote, so a file with
+# more of them than this is not put to it, and counts as not read.
+MOST_LONE = 16
+
+
+def is_word_byte(c):
+    return (48 <= c <= 57) or (65 <= c <= 90) or (97 <= c <= 122) or c == 95
+
+
+def word_end(text, i):
+    n = len(text)
+    while i < n and is_word_byte(text[i]):
+        i += 1
+    return i
+
+
+def decimal_end(text, i):
+    n = len(text)
+    while i < n and (48 <= text[i] <= 57 or text[i] == 95):
+        i += 1
+    return i
+
+
+def number_end(text, i):
+    """A number's digits, fraction and exponent, and then the rest of its last word."""
+    end = decimal_end(text, i)
+    later = at(text, end + 1)
+    if at(text, end) == 46 and later != 46 and not is_word_byte(later):
+        return end + 1
+    if at(text, end) == 46 and 48 <= later <= 57:
+        end = decimal_end(text, end + 1)
+    if at(text, end) in (101, 69) and at(text, end + 1) in (43, 45):
+        end += 2
+    return word_end(text, end)
+
+
+def block_end(text, i):
+    """Where the comment that opens at `i` closes, if it does. They nest."""
+    previous = 0
+    depth = 1
+    for j in range(i + 2, len(text)):
+        c = text[j]
+        if previous == 47 and c == 42:
+            previous = 0
+            depth += 1
+        elif previous != 42 or c != 47:
+            previous = c
+        elif depth == 1:
+            return j + 1
+        else:
+            previous = 0
+            depth -= 1
+    return None
+
+
+def closing_quote(text, i):
+    """Where the string or character that opens at `i` closes."""
+    quote = text[i]
+    escaped = False
+    for j in range(i + 1, len(text)):
+        if not escaped and text[j] == quote:
+            return j
+        escaped = not escaped and text[j] == 92
+    return None
+
+
+def quoted(text, i, dead):
+    """What the quote at `i` starts: (end, the closing quote or None, whether a
+    closing quote was looked for in vain). `dead` holds the kinds of quote for
+    which it was: nothing closes a later one of those either."""
+    quote = text[i]
+    first = at(text, i + 1)
+    if quote == 34 or first == 92 or at(text, i + 1 + utf8_len(first)) == quote:
+        close = None if quote in dead else closing_quote(text, i)
+        if close is None:
+            dead.add(quote)
+            return i + 1, None, True
+        return close + 1, close, False
+    # A lifetime keeps its word, so that no prefix is read out of it.
+    return (word_end(text, i + 1) if is_word_byte(first) else i + 1), None, False
+
+
+def raw_quote(text, i):
+    """The opening quote of a raw string at `i`: (letters, quote), or None."""
+    letters = 2 if at(text, i) in (98, 99) else 1
+    if at(text, i + letters - 1) != 114:
+        return None
+    k = i + letters
+    while at(text, k) == 35:
+        k += 1
+    return (letters, k) if at(text, k) == 34 else None
+
+
+def closing_raw(text, hashes, start):
+    seen = 0
+    for j in range(start, len(text)):
+        if text[j] == 34:
+            seen = 1
+        elif text[j] == 35 and seen > 0:
+            seen += 1
+        else:
+            seen = 0
+        if seen > hashes:
+            return j
+    return None
+
+
+def piece(text, i, dead):
+    """The piece of source at `i`: (kind, end, opening quote, closing quote)."""
+    c = text[i]
+    d = at(text, i + 1)
+    if c in WHITE:
+        return SPACE, i + 1, 0, 0
+    if c == 47 and d == 47:
+        j = text.find(b"\n", i + 2)
+        return COMMENT, len(text) if j < 0 else j, 0, 0
+    if c == 47 and d == 42:
+        j = block_end(text, i)
+        # An unclosed one is no comment to the compiler, so it is read.
+        return (OTHER, len(text), 0, 0) if j is None else (COMMENT, j, 0, 0)
+    if c in (34, 39):
+        end, close, lone = quoted(text, i, dead)
+        if close is None:
+            return (LONE if lone else OTHER), end, 0, 0
+        return (STRING if c == 34 else CHARACTER), end, i, close
+    if 48 <= c <= 57:
+        return OTHER, number_end(text, i), 0, 0
+    if c == 114 and d == 35 and is_word_byte(at(text, i + 2)):
+        return MARK, i + 2, 0, 0
+    if is_word_byte(c):
+        raw = raw_quote(text, i)
+        if raw is not None:
+            letters, quote = raw
+            hashes = quote - i - letters
+            j = closing_raw(text, hashes, quote + 1)
+            if j is None:
+                return OTHER, len(text), 0, 0
+            return STRING, j + 1, quote, j - hashes
+        e = at(text, i + 2)
+        if (c == 98 and d in (34, 39) and not (d == 39 and is_word_byte(e) and at(text, i + 3) != 39)) or (
+                c == 99 and d == 34):
+            end, close, _ = quoted(text, i + 1, dead)
+            if close is not None:
+                return (STRING if d == 34 else CHARACTER), end, i + 1, close
+            return OTHER, i + 1, 0, 0
+        return OTHER, word_end(text, i), 0, 0
+    return OTHER, i + 1, 0, 0
+
+
+def preamble(text):
+    """Where the compiler starts to read: after a byte order mark and a `#!` line."""
+    start = 3 if text.startswith(b"\xef\xbb\xbf") else 0
+    if text[start:start + 2] != b"#!":
+        return start
+    i = start + 2
     n = len(text)
     while i < n:
-        c = at(text, i)
-        d = at(text, i + 1)
-        adv = 1
-        if mode == CODE:
-            if c == 47 and d == 47:
-                mode = LINE
-                adv = 2
-            elif c == 47 and d == 42:
-                mode = BLOCK
-                depth = 1
-                adv = 2
-            elif c == 34:
-                out += b'""'
-                mode = STR
-            elif c == 114 and (d == 34 or d == 35) and (
-                    i == 0 or not is_ident(at(text, i - 1)) or at(text, i - 1) == 98):
-                mode = RAWOPEN
-                hashes = 0
-            elif c == 39:
-                if d == 92:
-                    mode = CHARESC
-                    seen = 0
-                    adv = 2
-                elif i + 1 < n:
-                    ln = utf8_len(d)
-                    if at(text, i + 1 + ln) == 39 and i + 1 + ln < n:
-                        out += b"''"
-                        adv = 2 + ln
-                    else:
-                        out.append(c)
-                else:
-                    out.append(c)
-            else:
-                out.append(c)
-        elif mode == LINE:
-            if c == 10:
-                out.append(10)
-                mode = CODE
-        elif mode == BLOCK:
-            if c == 47 and d == 42:
-                depth += 1
-                adv = 2
-            elif c == 42 and d == 47:
-                depth = depth - 1 if depth > 0 else 0
-                adv = 2
-                if depth == 0:
-                    mode = CODE
-            elif c == 10:
-                out.append(10)
-        elif mode == STR:
-            if c == 92:
-                adv = 2
-            elif c == 34:
-                mode = CODE
-        elif mode == RAWOPEN:
-            if c == 35:
-                hashes += 1
-            elif c == 34:
-                out += b'""'
-                mode = RAW
-            else:
-                out.append(c)
-                mode = CODE
-        elif mode == RAW:
-            if c == 34:
-                if hashes == 0:
-                    mode = CODE
-                else:
-                    mode = RAWCLOSE
-                    seen = 0
-        elif mode == RAWCLOSE:
-            if c == 35:
-                seen += 1
-                if seen >= hashes:
-                    mode = CODE
-            elif c == 34:
-                seen = 0
-            else:
-                mode = RAW
-        elif mode == CHARESC:
-            if c == 39:
-                out += b"''"
-                mode = CODE
-            elif seen >= 10:
-                mode = CODE
-            else:
-                seen += 1
-        i = i + adv if adv <= n - i else n
+        kind, end, _, _ = piece(text, i, set())
+        if kind != SPACE and kind != COMMENT:
+            break
+        i = end
+    if at(text, i) == 91:
+        return start
+    j = text.find(b"\n", start + 2)
+    return n if j < 0 else j
+
+
+def pieces(text):
+    i = preamble(text)
+    n = len(text)
+    dead = set()
+    while i < n:
+        kind, end, quote, close = piece(text, i, dead)
+        yield kind, i, end, quote, close
+        i = end
+
+
+def strip_rust(text, keep=False):
+    """Remove comments, and the contents of string and char literals, as the
+    compiler divides the text. A literal survives as "" or ''. With `keep`,
+    what a string holds stays in it."""
+    out = bytearray()
+    for kind, i, end, quote, close in pieces(text):
+        if kind == MARK:
+            continue
+        if kind == COMMENT:
+            # A comment keeps the words around it apart, as it does for the compiler.
+            out += b" " + b"\n" * text.count(b"\n", i, end)
+        elif kind == STRING:
+            out += bytes(c for c in text[i:quote] if c in (98, 99))
+            out += b'"' + (text[quote + 1:close + 1] if keep else b'"')
+        elif kind == CHARACTER:
+            out += text[i:quote] + b"''"
+        else:
+            out += text[i:end]
     return bytes(out)
+
+
+def read_well(text):
+    """Is `text` what the Rattle scan would take for read? It also asks the
+    compiler's own lexer, which this copy can't."""
+    return sum(1 for p in pieces(text) if p[0] == LONE) <= MOST_LONE
+
+
+def tokens(text):
+    """The words, strings and marks of source: (is a string, its bytes)."""
+    out = []
+    for kind, i, end, quote, close in pieces(text):
+        if kind == STRING:
+            out.append((True, text[quote + 1:close]))
+        elif kind not in (SPACE, COMMENT, MARK):
+            out.append((False, text[i:end]))
+    return out
 
 
 def strip_hash_comments(text):
@@ -761,48 +879,97 @@ def strip_hash_comments(text):
     return bytes(out)
 
 
+def antt_ends_word(first, second, third):
+    if first in b" \n(){}.;,@\"":
+        return True
+    if first == 0xC2:
+        return second in (0xAB, 0xBB)
+    return first == 0xE2 and second == 0xA6 and third in (0x83, 0x84)
+
+
+def antt_literal_len(text, i):
+    """How many more bytes go with the `b` of a byte literal at `i`, or 0."""
+    if at(text, i) != 98 or at(text, i + 1) != 39:
+        return 0
+
+    def closes(j):
+        return at(text, j) == 39 and antt_ends_word(at(text, j + 1), at(text, j + 2), at(text, j + 3))
+
+    plain = at(text, i + 2)
+    if 32 <= plain <= 126 and plain not in (39, 92) and closes(i + 3):
+        return 2
+    if plain == 92 and at(text, i + 3) in b"\\\"'nrt0" and closes(i + 4):
+        return 3
+    return 0
+
+
+# Where the scan of antt text is.
+GAP, IN_WORD, LINE_COMMENT, BLOCK_COMMENT, IN_STRING, IN_NAME = range(6)
+
+
+def antt_word_step(first, second, third):
+    if first == 123 and second == 45:
+        return BLOCK_COMMENT, 1
+    if first == 34:
+        return IN_STRING, 0
+    if first == 0xC2 and second == 0xAB:
+        return IN_NAME, 1
+    if first == 0xE2 and second == 0xA6 and third in (0x83, 0x84):
+        return GAP, 2
+    if first == 46 and second == 98 and third == 39:
+        return IN_WORD, 0
+    return (GAP if first in b" \n(){}.;,@" else IN_WORD), 0
+
+
 def strip_antt(text):
-    """AnTT: `--` line comments and nested `{- -}` block comments."""
-    out = bytearray()
-    mode = CODE
-    depth = 0
+    """AnTT with spaces in place of its comments, by antt's own rules for
+    comments and strings, as the compiler's antt_without_comments has them."""
+    kept = bytearray(text)
+    mode = GAP
+    outer = 0  # block comments open around the one being read
     i = 0
     n = len(text)
     while i < n:
-        c = at(text, i)
-        d = at(text, i + 1)
-        adv = 1
-        if mode == CODE:
-            if c == 123 and d == 45:
-                mode = BLOCK
-                depth = 1
-                adv = 2
-            elif c == 45 and d == 45:
-                mode = LINE
-                adv = 2
+        first = text[i]
+        second = at(text, i + 1)
+        third = at(text, i + 2)
+        was_comment = mode in (LINE_COMMENT, BLOCK_COMMENT)
+        more = 0
+        if mode == GAP:
+            literal = antt_literal_len(text, i)
+            if first == 45 and second == 45:
+                mode = LINE_COMMENT
+            elif literal:
+                mode, more = IN_WORD, literal
             else:
-                out.append(c)
-        elif mode == LINE:
-            if c == 10:
-                out.append(10)
-                mode = CODE
-        else:
-            if c == 123 and d == 45:
-                depth += 1
-                adv = 2
-            elif c == 45 and d == 125:
-                depth = depth - 1 if depth > 0 else 0
-                adv = 2
-                if depth == 0:
-                    mode = CODE
-            elif c == 10:
-                out.append(10)
-        i = i + adv if adv <= n - i else n
-    return bytes(out)
+                mode, more = antt_word_step(first, second, third)
+        elif mode == IN_WORD:
+            mode, more = antt_word_step(first, second, third)
+        elif mode == BLOCK_COMMENT:
+            if first == 123 and second == 45:
+                outer, more = outer + 1, 1
+            elif first == 45 and second == 125:
+                more = 1
+                if outer:
+                    outer -= 1
+                else:
+                    mode = GAP
+        elif first == 10 or (mode == IN_STRING and first == 34):
+            mode = GAP
+        elif mode == IN_STRING and first == 92 and second != 10:
+            more = 1
+        elif mode == IN_NAME and first == 0xC2 and second == 0xBB:
+            mode, more = GAP, 1
+        if was_comment or mode in (LINE_COMMENT, BLOCK_COMMENT):
+            for j in (i, i + more):
+                if j < n and text[j] != 10:
+                    kept[j] = 32
+        i += 1 + more
+    return bytes(kept)
 
 
 def squeeze(text):
-    return bytes(c for c in text if c not in (32, 9, 10, 13))
+    return bytes(c for c in text if c not in WHITE)
 
 
 def words(text):
@@ -1094,9 +1261,9 @@ def bazel_deps(sq):
     return out
 
 
-def bazelrc_findings(stripped):
+def bazelrc_findings(data):
     found = set()
-    for tok in stripped.replace(b"\t", b" ").replace(b"\r", b" ").replace(b"\n", b" ").split(b" "):
+    for tok in (unquoted(w) for line in bazelrc_lines(data) for w in line):
         if not tok.startswith(b"--"):
             continue
         name = tok[2:]
@@ -1274,6 +1441,118 @@ class Version:
         self.partial = 0
 
 
+def names_source(token):
+    """Is `token` a string that names a `.rs` or `.rt` file, with no escape in it?"""
+    string, name = token
+    return string and b"\\" not in name and (name.endswith(b".rs") or name.endswith(b".rt"))
+
+
+def token_at(toks, i):
+    return toks[i] if 0 <= i < len(toks) else (False, b"")
+
+
+def other_path_attr(toks):
+    """Does an attribute name a module's file with anything but a plain `.rs` or `.rt`?"""
+    conditional = False  # a `cfg_attr(` came after the last `#`
+    for i, token in enumerate(toks):
+        if token == (False, b"#"):
+            conditional = False
+        elif token == (False, b"cfg_attr") and token_at(toks, i + 1) == (False, b"("):
+            conditional = True
+        elif token == (False, b"path") and token_at(toks, i + 1) == (False, b"="):
+            prev = token_at(toks, i - 1)
+            attribute = prev == (False, b"[") or (conditional and prev == (False, b","))
+            if attribute and not names_source(token_at(toks, i + 2)):
+                return True
+    return False
+
+
+# `concat!(env!("OUT_DIR"),`, as tokens.
+GENERATED = ((False, b"concat"), (False, b"!"), (False, b"("), (False, b"env"), (False, b"!"), (False, b"("),
+             (True, b"OUT_DIR"), (False, b")"), (False, b","))
+
+
+def includes_other(toks):
+    """An `include!` of anything but a `.rs` or `.rt` file, by name or out of
+    the folder a Cargo build script writes to."""
+    for i, token in enumerate(toks):
+        if token != (False, b"include") or token_at(toks, i + 1) != (False, b"!"):
+            continue
+        j = i + 3
+        if tuple(toks[j:j + len(GENERATED)]) == GENERATED:
+            j += len(GENERATED)
+        if token_at(toks, i + 2) not in ((False, b"("), (False, b"["), (False, b"{")) or not names_source(
+                token_at(toks, j)):
+            return True
+    return False
+
+
+def bazelrc_lines(data):
+    """The words of each line as Bazel reads them, or more of them: lines joined
+    at a closing backslash, quotes and backslashes dropped, and only a whole
+    line taken as a comment."""
+    joined = data.replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+    for line in joined.split(b"\n"):
+        for c in (9, 11, 12, 13):
+            line = line.replace(bytes([c]), b" ")
+        raw = [w for w in line.split(b" ") if w]
+        if raw and not raw[0].startswith(b"#"):
+            yield raw
+
+
+def unquoted(word):
+    return word.translate(None, b"\"'\\")
+
+
+def imports_other(data):
+    """A `.bazelrc` that reads a file which is not itself named as one."""
+    for raw in bazelrc_lines(data):
+        if not unquoted(raw[0]).startswith((b"import", b"try-import")):
+            continue
+        rest = []
+        for w in raw[1:]:
+            if w.startswith(b"#"):
+                break
+            rest.append(unquoted(w))
+        if rest and (any(b"#" in w for w in rest) or not folded(rest[-1]).endswith(b"bazelrc")):
+            return True
+    return False
+
+
+def source_folders(members, pre):
+    """The folders that hold source, in lower case, and whether any of it is a `.rs` file."""
+    folders = set()
+    has_rs = False
+    for m in members:
+        name = m["name"]
+        if m["kind"] not in (0, ord("0"), ord("7")) or not under(pre, name):
+            continue
+        rel = name[len(pre) + 1:]
+        if is_source(rel):
+            folders.add(folded(dirname(rel)))
+            has_rs = has_rs or is_rust(rel)
+    return folders, has_rs
+
+
+def below_source(rel, folders):
+    d = folded(dirname(rel))
+    while True:
+        if d in folders:
+            return True
+        if not d:
+            return False
+        d = dirname(d)
+
+
+def holds_code(rel, data):
+    """Would anything here count if the compiler read this file as source?"""
+    caps, hatches, unc, par, groups_large = capabilities(rel, data)
+    if caps or hatches or unc or par or groups_large or not read_well(data):
+        return True
+    toks = tokens(data)
+    return other_path_attr(toks) or includes_other(toks)
+
+
 def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     members, problems = walk(tar)
     pre = prefix.encode()
@@ -1289,6 +1568,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     unknown = []
     outside = False
     patch_file = False  # a regular file <prefix>/MIRROR.patch
+    folders, has_rs = source_folders(members, pre)
     if any(c >= 128 for c in pre):
         v.findings.add(ident("tar-name-non-ascii", prefix + "/"))
     for m in members:
@@ -1337,6 +1617,15 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add(ident("tar-exec-nonscript", rs))
         if len(data) > LARGE_FILE:
             v.findings.add(ident("file-large", rs))
+        # Beside `.rs` files, every other file is read as source too. One that
+        # holds code is for a reader to judge, and the finding pins its bytes.
+        if (has_rs and under(pre, name) and not is_source(rel) and below_source(rel, folders)
+                and holds_code(rel, data)):
+            v.findings.add(ident("hidden-source", hashlib.sha256(data).hexdigest() + ":" + rs))
+        # The Rattle scan also asks the compiler's lexer, and reports a source
+        # file that it divides differently. This copy sees what it can by itself.
+        if under(pre, name) and is_source(rel) and not read_well(data):
+            v.findings.add(ident("hidden-source", hashlib.sha256(data).hexdigest() + ":" + rs))
         if binary_kind(rel, data):
             v.findings.add(ident("binary", rs))
             # A build file may start with `MZ = 1`, so code is read all the same.
@@ -1377,8 +1666,10 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 v.findings.add(ident("hatch-proved-false", rs))
                 v.hatches.add("hatch-proved-false")
         if is_bazelrc(rel):
-            for f in bazelrc_findings(strip_hash_comments(data)):
+            for f in bazelrc_findings(data):
                 v.findings.add(ident(f, rs))
+            if imports_other(data):
+                v.findings.add(ident("bazelrc-import", rs))
         if is_antt(rel):
             st = strip_antt(data)
             ws = words(st.replace(b".", b" "))
@@ -1392,6 +1683,12 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             for h in hatches:
                 v.findings.add(ident(h, rs))
                 v.hatches.add(h)
+            if is_rust(rel):
+                toks = tokens(data)
+                if other_path_attr(toks):
+                    v.findings.add(ident("path-attr", rs))
+                if includes_other(toks):
+                    v.findings.add(ident("include-macro", rs))
             if shipped(rel):
                 v.caps.update(caps)
                 v.unconfined += unc

@@ -1,0 +1,455 @@
+//! Source divided into pieces as the compiler divides it, and a comparison
+//! with the compiler's own lexer. tools/ci/scan.py has the same rules.
+
+use std::vec::Vec;
+
+use syntax::TokenKind;
+
+use crate::{ascii_digit, ascii_letter, at, find_from, push_all, rest_of, same, sub};
+
+const SPACE: u8 = 0;
+const COMMENT: u8 = 1;
+const STRING: u8 = 2;
+const CHARACTER: u8 = 3;
+/// The `r#` of a raw name: code, but no part of the name.
+const MARK: u8 = 4;
+/// A quote that never closes.
+const LONE: u8 = 5;
+const OTHER: u8 = 6;
+
+/// The compiler reads to the end of the file for each lone quote, so a file
+/// with more of them than this is not put to it, and counts as not read.
+const MOST_LONE: usize = 16;
+
+/// One piece of source. `open` and `close` are the quotes of a literal.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    kind: u8,
+    start: usize,
+    end: usize,
+    open: usize,
+    close: usize,
+}
+
+/// A word, a mark or a string of source.
+#[derive(Drop)]
+pub struct Token {
+    string: bool,
+    text: Vec<u8>,
+}
+
+/// The compiler's white space. A vertical tab is not among them.
+fn white(c: u8) -> bool {
+    c == 9 || c == 10 || c == 12 || c == 13 || c == 32
+}
+
+fn word_byte(c: u8) -> bool {
+    ascii_letter(c) || ascii_digit(c) || c == 95
+}
+
+fn quote_byte(c: u8) -> bool {
+    c == 34 || c == 39
+}
+
+fn char_len(first: u8) -> usize {
+    if first < 0x80 {
+        1
+    } else if first < 0xE0 {
+        2
+    } else if first < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+fn word_end(text: &[u8], from: usize) -> usize {
+    let mut i: usize = from;
+    'word: while i < text.len() && word_byte(at(text, i)) {
+        i += 1;
+    }
+    i
+}
+
+fn decimal_end(text: &[u8], from: usize) -> usize {
+    let mut i: usize = from;
+    'digits: while i < text.len() && (ascii_digit(at(text, i)) || at(text, i) == 95) {
+        i += 1;
+    }
+    i
+}
+
+/// A number's digits, fraction and exponent, and then the rest of its last word.
+fn number_end(text: &[u8], from: usize) -> usize {
+    let mut end = decimal_end(text, from);
+    let later = at(text, end.saturating_add(1));
+    if at(text, end) == 46 && later != 46 && !word_byte(later) {
+        return end.saturating_add(1);
+    }
+    if at(text, end) == 46 && ascii_digit(later) {
+        end = decimal_end(text, end.saturating_add(1));
+    }
+    let e = at(text, end);
+    let sign = at(text, end.saturating_add(1));
+    if (e == 101 || e == 69) && (sign == 43 || sign == 45) {
+        end = end.saturating_add(2);
+    }
+    word_end(text, end)
+}
+
+/// Where the comment that opens at `from` closes, if it does. They nest.
+fn block_end(text: &[u8], from: usize) -> Option<usize> {
+    let mut previous: u8 = 0;
+    let mut depth: usize = 1;
+    let mut i: usize = from.saturating_add(2);
+    let mut found: Option<usize> = None;
+    'comment: while i < text.len() {
+        let c = at(text, i);
+        if previous == 47 && c == 42 {
+            previous = 0;
+            depth = depth.saturating_add(1);
+        } else if previous != 42 || c != 47 {
+            previous = c;
+        } else if depth == 1 {
+            if found.is_none() {
+                found = Some(i.saturating_add(1));
+            }
+        } else {
+            previous = 0;
+            depth = depth.saturating_sub(1);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Where the string or character that opens at `from` closes.
+fn closing_quote(text: &[u8], from: usize) -> Option<usize> {
+    let quote = at(text, from);
+    let mut escaped = false;
+    let mut i: usize = from.saturating_add(1);
+    while i < text.len() {
+        if !escaped && at(text, i) == quote {
+            return Some(i);
+        }
+        escaped = !escaped && at(text, i) == 92;
+        i += 1;
+    }
+    None
+}
+
+/// What the quote at `i` starts: its end, the closing quote if it is a literal,
+/// and whether a closing quote was looked for in vain. With `dead`, one of this
+/// kind already was, and nothing closes a later one either. A lifetime keeps
+/// its word, so that no prefix is read out of it.
+fn quoted(text: &[u8], i: usize, dead: bool) -> (usize, Option<usize>, bool) {
+    let quote = at(text, i);
+    let first = at(text, i.saturating_add(1));
+    let after = i.saturating_add(1).saturating_add(char_len(first));
+    if quote == 34 || first == 92 || at(text, after) == quote {
+        let found = if dead { None } else { closing_quote(text, i) };
+        return match found {
+            Some(close) => (close.saturating_add(1), Some(close), false),
+            None => (i.saturating_add(1), None, true),
+        };
+    }
+    if word_byte(first) {
+        (word_end(text, i.saturating_add(1)), None, false)
+    } else {
+        (i.saturating_add(1), None, false)
+    }
+}
+
+/// The opening quote of a raw string at `i`, and how many letters lead it.
+fn raw_quote(text: &[u8], i: usize) -> Option<(usize, usize)> {
+    let first = at(text, i);
+    let letters: usize = if first == 98 || first == 99 { 2 } else { 1 };
+    if at(text, i.saturating_add(letters.saturating_sub(1))) != 114 {
+        return None;
+    }
+    let mut k: usize = i.saturating_add(letters);
+    'hashes: while k < text.len() && at(text, k) == 35 {
+        k += 1;
+    }
+    if at(text, k) == 34 {
+        Some((letters, k))
+    } else {
+        None
+    }
+}
+
+fn closing_raw(text: &[u8], hashes: usize, from: usize) -> Option<usize> {
+    let mut seen: usize = 0;
+    let mut i: usize = from;
+    while i < text.len() {
+        let c = at(text, i);
+        if c == 34 {
+            seen = 1;
+        } else if c == 35 && seen > 0 {
+            seen = seen.saturating_add(1);
+        } else {
+            seen = 0;
+        }
+        if seen > hashes {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn made(kind: u8, start: usize, end: usize) -> Piece {
+    Piece { kind: kind, start: start, end: end, open: 0, close: 0 }
+}
+
+fn literal(kind: u8, start: usize, end: usize, open: usize, close: usize) -> Piece {
+    Piece { kind: kind, start: start, end: end, open: open, close: close }
+}
+
+/// The piece of source at `i`. `dead_double` and `dead_single`: a lone `"` or
+/// `'` came before it.
+fn piece(text: &[u8], i: usize, dead_double: bool, dead_single: bool) -> Piece {
+    let c = at(text, i);
+    let next = i.saturating_add(1);
+    let d = at(text, next);
+    if white(c) {
+        return made(SPACE, i, next);
+    }
+    if c == 47 && d == 47 {
+        let end = match find_from(text, "\n".as_bytes(), i.saturating_add(2)) {
+            Some(j) => j,
+            None => text.len(),
+        };
+        return made(COMMENT, i, end);
+    }
+    if c == 47 && d == 42 {
+        return match block_end(text, i) {
+            Some(end) => made(COMMENT, i, end),
+            // An unclosed one is no comment to the compiler, so it is read.
+            None => made(OTHER, i, text.len()),
+        };
+    }
+    if quote_byte(c) {
+        let (end, close, lone) = quoted(text, i, if c == 34 { dead_double } else { dead_single });
+        return match close {
+            Some(close) => literal(if c == 34 { STRING } else { CHARACTER }, i, end, i, close),
+            None => made(if lone { LONE } else { OTHER }, i, end),
+        };
+    }
+    if ascii_digit(c) {
+        return made(OTHER, i, number_end(text, i));
+    }
+    let e = at(text, i.saturating_add(2));
+    if c == 114 && d == 35 && word_byte(e) {
+        return made(MARK, i, i.saturating_add(2));
+    }
+    if word_byte(c) {
+        match raw_quote(text, i) {
+            Some((letters, open)) => {
+                let hashes = open.saturating_sub(i).saturating_sub(letters);
+                return match closing_raw(text, hashes, open.saturating_add(1)) {
+                    Some(j) => literal(STRING, i, j.saturating_add(1), open, j.saturating_sub(hashes)),
+                    None => made(OTHER, i, text.len()),
+                };
+            }
+            None => {}
+        }
+        let byte_literal = c == 98 && quote_byte(d)
+            && !(d == 39 && word_byte(e) && at(text, i.saturating_add(3)) != 39);
+        if byte_literal || (c == 99 && d == 34) {
+            let (end, close, _) = quoted(text, next, if d == 34 { dead_double } else { dead_single });
+            return match close {
+                Some(close) => literal(if d == 34 { STRING } else { CHARACTER }, i, end, next, close),
+                None => made(OTHER, i, next),
+            };
+        }
+        return made(OTHER, i, word_end(text, i));
+    }
+    made(OTHER, i, next)
+}
+
+fn trivial(kind: u8) -> bool {
+    kind == SPACE || kind == COMMENT
+}
+
+/// Where the compiler starts to read: after a byte order mark and a `#!` line.
+fn preamble(text: &[u8]) -> usize {
+    let start: usize = if at(text, 0) == 0xEF && at(text, 1) == 0xBB && at(text, 2) == 0xBF { 3 } else { 0 };
+    if at(text, start) != 35 || at(text, start.saturating_add(1)) != 33 {
+        return start;
+    }
+    let mut i: usize = start.saturating_add(2);
+    'trivia: while i < text.len() && trivial(piece(text, i, false, false).kind) {
+        let end = piece(text, i, false, false).end;
+        i = if end > i { end } else { i.saturating_add(1) };
+    }
+    if at(text, i) == 91 {
+        return start;
+    }
+    match find_from(text, "\n".as_bytes(), start.saturating_add(2)) {
+        Some(j) => j,
+        None => text.len(),
+    }
+}
+
+fn pieces(text: &[u8]) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    let mut i: usize = preamble(text);
+    let mut dead_double = false;
+    let mut dead_single = false;
+    'pieces: while i < text.len() {
+        let p = piece(text, i, dead_double, dead_single);
+        if p.kind == LONE {
+            if at(text, i) == 34 {
+                dead_double = true;
+            } else {
+                dead_single = true;
+            }
+        }
+        out.push(p);
+        i = if p.end > i { p.end } else { i.saturating_add(1) };
+    }
+    out
+}
+
+/// Comments, and the contents of string and char literals, removed. A literal
+/// survives as "" or ''. With `keep`, what a string holds stays in it.
+pub fn strip_rust(text: &[u8], keep: bool) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for p in pieces(text).iter() {
+        if p.kind == COMMENT {
+            // A comment keeps the words around it apart, as it does for the compiler.
+            out.push(32);
+            for &c in sub(text, p.start, p.end).iter() {
+                if c == 10 {
+                    out.push(10);
+                }
+            }
+        } else if p.kind == STRING {
+            for &c in sub(text, p.start, p.open).iter() {
+                if c == 98 || c == 99 {
+                    out.push(c);
+                }
+            }
+            out.push(34);
+            if keep {
+                push_all(&mut out, sub(text, p.open.saturating_add(1), p.close.saturating_add(1)));
+            } else {
+                out.push(34);
+            }
+        } else if p.kind == CHARACTER {
+            push_all(&mut out, sub(text, p.start, p.open));
+            push_all(&mut out, "''".as_bytes());
+        } else if p.kind != MARK {
+            push_all(&mut out, sub(text, p.start, p.end));
+        }
+    }
+    out
+}
+
+/// The words, strings and marks of source.
+pub fn tokens(text: &[u8]) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::new();
+    for p in pieces(text).iter() {
+        if p.kind == STRING {
+            let mut body: Vec<u8> = Vec::new();
+            push_all(&mut body, sub(text, p.open.saturating_add(1), p.close));
+            out.push(Token { string: true, text: body });
+        } else if p.kind != SPACE && p.kind != COMMENT && p.kind != MARK {
+            let mut word: Vec<u8> = Vec::new();
+            push_all(&mut word, sub(text, p.start, p.end));
+            out.push(Token { string: false, text: word });
+        }
+    }
+    out
+}
+
+/// Is token `k` the word or mark `what`?
+pub fn is_mark(toks: &Vec<Token>, k: usize, what: &str) -> bool {
+    match toks.get(k) {
+        Some(t) => !t.string && same(t.text.as_slice(), what.as_bytes()),
+        None => false,
+    }
+}
+
+/// Is token `k` the string `what`?
+pub fn is_string(toks: &Vec<Token>, k: usize, what: &str) -> bool {
+    match toks.get(k) {
+        Some(t) => t.string && same(t.text.as_slice(), what.as_bytes()),
+        None => false,
+    }
+}
+
+/// The text of token `k`, if it is a string.
+pub fn string_at(toks: &Vec<Token>, k: usize) -> Option<&[u8]> {
+    match toks.get(k) {
+        Some(t) => {
+            if t.string {
+                Some(t.text.as_slice())
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+fn mark_classes(out: &mut Vec<u8>, part: &[u8], class: u8) {
+    for _ in part.iter() {
+        out.push(class);
+    }
+}
+
+/// For each byte read: 0 for space and comments, 2 for a literal, 1 for code.
+fn our_classes(text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for p in pieces(text).iter() {
+        let class: u8 = if p.kind == SPACE || p.kind == COMMENT {
+            0
+        } else if p.kind == STRING || p.kind == CHARACTER {
+            2
+        } else {
+            1
+        };
+        mark_classes(&mut out, sub(text, p.start, p.end), class);
+    }
+    out
+}
+
+/// The same, as the compiler's own lexer divides the text.
+fn compiler_classes(text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = preamble(text);
+    'tokens: while i < text.len() {
+        let skipped = i.saturating_add(syntax::trivia_len(rest_of(text, i)));
+        let from = if skipped < text.len() { skipped } else { text.len() };
+        mark_classes(&mut out, sub(text, i, from), 0);
+        if from < text.len() {
+            let (kind, len) = syntax::first_token(rest_of(text, from));
+            let end = from.saturating_add(if len > 0 { len } else { 1 });
+            let to = if end < text.len() { end } else { text.len() };
+            let class: u8 = if matches!(kind, TokenKind::Quoted) { 2 } else { 1 };
+            mark_classes(&mut out, sub(text, from, to), class);
+            i = to;
+        } else {
+            i = text.len();
+        }
+    }
+    out
+}
+
+fn few_lone(text: &[u8]) -> bool {
+    let mut lone: usize = 0;
+    for p in pieces(text).iter() {
+        if p.kind == LONE {
+            lone = lone.saturating_add(1);
+        }
+    }
+    lone <= MOST_LONE
+}
+
+/// Does the compiler's lexer find the same comments and literals in `text`,
+/// and can it be asked?
+pub fn reads_as_compiler(text: &[u8]) -> bool {
+    few_lone(text) && same(our_classes(text).as_slice(), compiler_classes(text).as_slice())
+}

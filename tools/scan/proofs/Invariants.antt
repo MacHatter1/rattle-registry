@@ -72,22 +72,88 @@ walk = record {
   headers-measure = λ now. length now.tar - now.pos;
 }
 
-abbrev pub strip_rust : given.strip_rust-given
-strip_rust = record {
-  bytes = λ now. now.i ≤ length now.text.now;
-  bytes-measure = λ now. length now.text - now.i;
-}
-
 abbrev pub strip_hash : given.strip_hash-given
 strip_hash = record {
   bytes = λ now. now.i ≤ length now.text.now;
   bytes-measure = λ now. length now.text - now.i;
 }
 
-abbrev pub strip_antt : given.strip_antt-given
-strip_antt = record {
-  bytes = λ now. now.i ≤ length now.text.now;
-  bytes-measure = λ now. length now.text - now.i;
+abbrev pub other_path_attr : given.other_path_attr-given
+other_path_attr = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.toks - now.i;
+}
+
+abbrev pub includes_other : given.includes_other-given
+includes_other = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.toks - now.i;
+}
+
+abbrev pub below_source : given.below_source-given
+below_source = record {
+  folders = λ now. ⊤;
+  folders-measure = λ now. length now.d - now.i;
+}
+
+abbrev pub lex-word_end : given.lex-word_end-given
+lex-word_end = record {
+  word = λ now. ⊤;
+  word-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub lex-decimal_end : given.lex-decimal_end-given
+lex-decimal_end = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub lex-block_end : given.lex-block_end-given
+lex-block_end = record {
+  comment = λ now. ⊤;
+  comment-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub lex-closing_quote : given.lex-closing_quote-given
+lex-closing_quote = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub lex-raw_quote : given.lex-raw_quote-given
+lex-raw_quote = record {
+  hashes = λ now. ⊤;
+  hashes-measure = λ now. length now.text - now.k;
+}
+
+abbrev pub lex-closing_raw : given.lex-closing_raw-given
+lex-closing_raw = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub lex-preamble : given.lex-preamble-given
+lex-preamble = record {
+  trivia = λ now. ⊤;
+  trivia-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub lex-pieces : given.lex-pieces-given
+lex-pieces = record {
+  pieces = λ now. ⊤;
+  pieces-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub lex-compiler_classes : given.lex-compiler_classes-given
+lex-compiler_classes = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub without : given.without-given
+without = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.data - now.i;
 }
 
 -- The verdict's folds: what the entries left would give, from what the ones

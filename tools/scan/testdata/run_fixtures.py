@@ -34,7 +34,13 @@ def main(argv):
         cmd += ["--catalog", os.path.join(fx, "catalog.json"), "--allowlist", os.path.join(fx, "allowlist.json")]
         for m, v, prefix, fn in case["fixtures"]:
             cmd += ["--fixture", m, v, prefix, os.path.join(fx, fn)]
-        run = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # A scan whose time grows with the square of a file would not end.
+        try:
+            run = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        except subprocess.TimeoutExpired:
+            bad += 1
+            print("FAIL  %s: the scan did not end within 120 s" % case["name"])
+            continue
         out = run.stdout.decode("utf-8", "replace")
         fails, allowed = [], []
         for line in out.splitlines():

@@ -215,6 +215,9 @@ jobs:
       - name: Every check rejects its broken registry
         run: python3 -I tools/check/testdata/run_fixtures.py "$RUNNER_TEMP/check-fixtures" --python .
 
+      - name: The Python copy reads made-up source as the Rattle scan does
+        run: python3 -I tools/reading/spellings.py .
+
       - name: The scan catches every malicious module, and passes the clean ones
         run: python3 -I tools/scan/testdata/run_fixtures.py "$RUNNER_TEMP/scan-fixtures" . --python
 

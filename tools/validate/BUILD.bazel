@@ -5,6 +5,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 # //tools/check, which is.
 rattle_binary(
     name = "validate",
+    logic = "@rattle//compiler:front_logic",
     deps = [
         "@rattle//library/std",
         "@coilson//:coilson",

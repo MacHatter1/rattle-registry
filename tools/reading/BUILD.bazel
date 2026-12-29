@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Made-up spellings, read by the scan and by the compiler's lexer:
+#   bazel run //tools/reading
+#   python3 -I tools/reading/spellings.py .   (prints the same hash)
+rattle_binary(
+    name = "reading",
+    # A test program: its own arithmetic is not proved. What it calls is.
+    proved = False,
+    logic = "@rattle//compiler:front_logic",
+    deps = [
+        "//tools/scan:registry_scan",
+        "@rattle//library/std",
+    ],
+)
