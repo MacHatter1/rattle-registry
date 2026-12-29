@@ -117,6 +117,9 @@ if [ -n "$MODULES" ]; then
     else
       body=""
     fi
+    if [ -z "$body" ] && [ -n "$version" ]; then
+      say "  warning: couldn't read $meta, so couldn't check whether $name@$version was yanked"
+    fi
     # Without spaces and line breaks, a yanked version is the one written `"V":`.
     flat=$(printf '%s' "$body" | tr -d ' \n\r\t')
 
@@ -138,7 +141,9 @@ if [ -n "$MODULES" ]; then
           pattern=$(printf '%s' "$version" | sed 's/[.+]/\\&/g')
           why=$(printf '%s' "$body" | tr '\n' ' ' \
             | sed -nE "s/.*\"$pattern\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\1/p" | tr -d '[:cntrl:]')
-          die "$name@$version was yanked: ${why:-see $REGISTRY/}" ;;
+          die "$name@$version was yanked: ${why:-see $REGISTRY/}
+If a MODULE.bazel.lock from before the yank has it, Bazel still takes it; this says so:
+    bazel mod deps --lockfile_mode=refresh" ;;
       esac
     fi
 

@@ -414,6 +414,7 @@ fn yank_cases(r: &mut Run) {
     r.check(has(rows.as_slice(), "<td colspan=\"5\">Yanked: Leaks &lt;everything&gt;.</td>"), "and says why, escaped");
     r.eq(count(rows.as_slice(), ">download</a>"), 1, "one link, for the version that stands");
 
+    r.check(has(rows.as_slice(), "<code>bazel mod deps --lockfile_mode=refresh</code>"), "its notice says how a lockfile learns of it");
     let all = listing("fx_gone", yanked(versions(&["0.1.0"]), 0, "Broken."));
     r.check(same(dep_snippet(&all).as_slice(), "# Every version of fx_gone has been yanked."), "nothing is recommended when all are yanked");
     r.eq(count(version_rows(&all).as_slice(), ">download</a>"), 0, "and nothing is linked");

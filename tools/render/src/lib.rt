@@ -520,7 +520,9 @@ pub fn version_rows(m: &Mod) -> Vec<u8> {
         if yanked {
             put(&mut out, "      <tr class=\"yanked-why\"><td colspan=\"5\">Yanked: ".as_bytes());
             put(&mut out, escape(v.yank.as_slice()).as_slice());
-            put(&mut out, "</td></tr>\n".as_bytes());
+            // Bazel doesn't ask about yanks while a lockfile answers for a version.
+            put(&mut out, "<br>A <code>MODULE.bazel.lock</code> written before the yank still takes this version. ".as_bytes());
+            put(&mut out, "<code>bazel mod deps --lockfile_mode=refresh</code> says so.</td></tr>\n".as_bytes());
         }
     }
     out
