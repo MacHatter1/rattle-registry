@@ -579,3 +579,20 @@ The tests in `test_remote_failures.py` use synthetic bundles, replace all
 commands and downloads, and check the verdict after a file error or timeout.
 What is not covered by tests: the real `tailscale ssh` transport and the
 Bazel build, which are exercised by real runs only.
+
+## Beside it, on GitHub's machines
+
+`hosted.py` runs the same check on the machine it is started on: the planning, the data-level merge, `remote.py` and the
+verdict are the same code. `.github/workflows/hosted-check.yml` runs it after every `validate` run, from `main`'s copy of
+that file, with reading rights only. It writes to the run's summary and log and nowhere else, so the droplet's status
+stays the one that counts.
+
+It builds `main`'s tools alone. The droplet runs the tools of an owner's branch that changes them; such a revision is
+shown in the table and not compared.
+
+To fill in the droplet's side later, or to check a revision again:
+
+```sh
+gh run view RUN --log > run.log && python3 tools/droplet-check/hosted.py --compare run.log
+gh workflow run hosted-check.yml -f targets="pr/N main:SHA"
+```
