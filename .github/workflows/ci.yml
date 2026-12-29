@@ -63,8 +63,11 @@ jobs:
       # One cache entry holds every artifact, named by its integrity string. The
       # key changes when any source.json does, and restore-keys brings back the
       # previous set, so a new entry costs one download and the rest cost none.
+      # Pull requests only restore. Were each to save its own copy, the repository
+      # would pass GitHub's cache limit, and GitHub would drop older entries.
       - name: Restore verified artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .artifact-cache
           key: artifacts-${{ hashFiles('modules/*/*/source.json') }}
@@ -148,7 +151,8 @@ jobs:
       # Upstream clones, reused across runs. Every tag is still resolved to its
       # commit with git ls-remote on every run, so a moved tag is seen; only a
       # commit missing from the cached clone is fetched.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: clones
         with:
           path: ${{ runner.temp }}/clones
           key: upstream-clones-${{ hashFiles('modules/*/metadata.json', 'modules/*/*/source.json', 'site/catalog.json') }}
@@ -186,6 +190,19 @@ jobs:
             fi
           done
           exit $fail
+
+      - name: Keep the verified artifacts
+        if: github.ref == 'refs/heads/main' && steps.artifacts.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .artifact-cache
+          key: artifacts-${{ hashFiles('modules/*/*/source.json') }}
+      - name: Keep the upstream clones
+        if: github.ref == 'refs/heads/main' && steps.clones.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/clones
+          key: upstream-clones-${{ hashFiles('modules/*/metadata.json', 'modules/*/*/source.json', 'site/catalog.json') }}
 
   # Negative tests and coverage. Each check in tools/ci/checks.json has a
   # registry broken in exactly that way (tools/check/testdata) or a malicious
