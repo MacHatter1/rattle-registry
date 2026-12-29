@@ -21,9 +21,10 @@ def registry(root):
         put(root, "modules/a/%s/source.json" % version, {"url": "u", "integrity": "sha256-" + version})
     put(root, "modules/b/metadata.json", {"versions": ["0.1.0"]})
     put(root, "modules/b/0.1.0/source.json", {"url": "u", "integrity": "sha256-b"})
-    put(root, "security/allowlist.json", [{"module": "a", "version": "1.1.0", "finding": "hatch-ffi:src/x.rt"},
-                                          {"module": "a", "version": "1.1.0", "finding": "cap-net"},
-                                          {"module": "b", "version": "0.1.0", "finding": "hatch-axioms:BUILD"}])
+    put(root, "security/allowlist.json", {"entries": [
+        {"module": "a", "version": "1.1.0", "finding": "hatch-ffi:src/x.rt"},
+        {"module": "a", "version": "1.1.0", "finding": "cap-net"},
+        {"module": "b", "version": "0.1.0", "finding": "hatch-axioms:BUILD"}]})
     put(root, "security/capabilities.json", {"a": {"1.1.0": ["dialect", "net"]}})
 
 

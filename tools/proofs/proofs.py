@@ -82,7 +82,7 @@ def plan(root, results, limit, only=(), everything=False):
 
 def assumptions(root, name, version):
     found = set()
-    for entry in read_json(os.path.join(root, "security", "allowlist.json"), []):
+    for entry in read_json(os.path.join(root, "security", "allowlist.json"), {}).get("entries", []):
         if entry.get("module") == name and entry.get("version") == version:
             finding = str(entry.get("finding", "")).split(":")[0]
             if finding in HATCHES:
