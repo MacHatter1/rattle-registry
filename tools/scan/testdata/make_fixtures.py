@@ -217,15 +217,29 @@ def main(out):
             ("renamed", "use std as s;\npub fn f() { let _ = s::net::TcpStream::connect(\"x\"); }\n"),
             ("rooted", "extern crate std as s;\n"),
             ("grouped", "use std::{self as s, vec::Vec};\n"),
+            ("group_in_group", "use std::{vec, {self as s}};\n"),
+            ("glob", "use std::*;\npub fn f() { let _ = net::TcpStream::connect(\"x\"); }\n"),
+            ("glob_grouped", "use std::{*};\n"),
+            ("os", "use std::os as o;\n"),
+            ("os_self", "use std::{os::{self as o}};\n"),
+            ("os_named", "use std::os;\n"),
+            ("os_glob", "use std::os::unix::*;\n"),
+            ("reexported", "mod a { pub use std; }\nuse a::std as s;\n"),
             ("completed", "macro_rules! m { ($a:ident) => { std::$a::args() }; }\n"),
-            ("variable", "macro_rules! m { ($p:ident) => { $p::net::UdpSocket }; }\n")):
+            ("variable", "macro_rules! m { ($p:ident) => { $p::net::UdpSocket }; }\n"),
+            ("two_variables", "macro_rules! m { ($a:ident, $b:ident) => { $a::$b::args() }; }\n"),
+            ("variable_group", "macro_rules! m { ($p:ident) => { use $p::{net::UdpSocket}; }; }\n"),
+            ("variable_in_group", "macro_rules! m { ($($p:ident),*) => { use std::{$($p),*}; }; }\n")):
         name = "fx_std_" + tag
         lib = "#![total]\n" + source
         cases.append({"name": "std " + tag, "fixtures": [write(name, "1.0.0", tar_bytes(name + "-1.0.0", base(name, "1.0.0", lib)))],
                       "expect": list(every), "ci": True})
-    # What only looks like it: a variable called `std`, a cast, `$crate`.
+    # What only looks like it: a variable called `std`, a cast, `$crate`, and
+    # `use` items that give away no name by which to reach further.
     lib = ("#![total]\npub fn f(std: u32) -> u64 { let x = std as u64; x }\n"
-           "macro_rules! m { () => { $crate::env::f() }; }\nuse std::{vec::Vec as V};\n")
+           "macro_rules! m { () => { use $crate::env::f; $crate::env::f() }; }\n"
+           "use std::{self, vec::Vec as V, collections::{BTreeMap, BTreeSet}};\nuse std::prelude::*;\nuse std;\n"
+           "use crate::os::Thing;\nuse super::*;\npub fn g<'a>(t: &'a u8) -> impl Sized + use<'a> { t }\n")
     cases.append({"name": "std by its own name", "fixtures": [write("fx_std_own", "1.0.0", tar_bytes("fx_std_own-1.0.0", base("fx_std_own", "1.0.0", lib)))],
                   "expect": [], "absent": every, "pass": True, "ci": True})
 
@@ -1070,9 +1084,10 @@ def main(out):
                   "fixtures": [write("fx_group_raw", "1.0.0", tar_bytes("fx_group_raw-1.0.0", raw)),
                                write("fx_group_macro", "1.0.0", tar_bytes("fx_group_macro-1.0.0", mac)),
                                write("fx_group_rawpath", "1.0.0", tar_bytes("fx_group_rawpath-1.0.0", rawpath))],
+                  # `$a` in `use std::{..}` could be `fs`, so the macro case counts for that too.
                   "expect": ["fx_group_raw@1.0.0 cap-fs", "fx_group_macro@1.0.0 cap-net",
-                             "fx_group_rawpath@1.0.0 cap-os"],
-                  "absent": ["fx_group_raw@1.0.0 cap-net", "fx_group_macro@1.0.0 cap-fs"], "ci": True})
+                             "fx_group_macro@1.0.0 cap-fs", "fx_group_rawpath@1.0.0 cap-os"],
+                  "absent": ["fx_group_raw@1.0.0 cap-net"], "ci": True})
 
     # 8g''. One long prefix over many short items: written out in full, the
     #       paths would be far larger than the file, so the expansion stops at

@@ -1500,8 +1500,10 @@ STD_REACH = (b"fs", b"net", b"process", b"env", b"io", b"os", b"signal")
 
 
 def renamed_std(toks):
-    """Is `std` bound to another name, or completed by a macro's variable? Then a
-    path to IO need not be written `std::`, and the other name isn't followed."""
+    """Can a path to IO be written here without `std::` in front? True where a
+    `use` item renames `std`, names `std::os` or `std::os::unix`, or takes all
+    of one of the three with `*`, and where a macro's variable stands for part
+    of such a path. The other names are not followed."""
     marks = [None if string else text for string, text in toks]
 
     def at(i):
@@ -1510,26 +1512,62 @@ def renamed_std(toks):
     def path(i):
         return at(i) == b":" and at(i + 1) == b":"
 
-    # For each open `{`: did `std::` stand before it?
-    groups = []
+    # What the path read so far ends in: 1 `std`, 2 `std::os`, 3 `std::os::unix`.
+    def step(seen, word):
+        if word == b"self":
+            return seen
+        if word == b"std":
+            return 1
+        if (seen, word) == (1, b"os"):
+            return 2
+        return 3 if (seen, word) == (2, b"unix") else 0
+
+    # Inside a `use` item: what stood before each open `{`, the path now read,
+    # and whether it has ended in a name or `*` that is bound as it stands.
+    groups, using, seen, leaf = [], False, 0, False
     for i, mark in enumerate(marks):
-        if mark == b"{":
-            groups.append(path(i - 2) and at(i - 3) == b"std")
-        elif mark == b"}":
-            if groups:
-                groups.pop()
-        elif mark == b"self" and at(i + 1) == b"as":
-            if groups and groups[-1]:
+        if mark == b"$" and at(i + 1) != b"crate":
+            if using:
                 return True
-        elif mark == b"std":
-            # `use std as s`, `use ::std as s`, `extern crate std as s`.
-            before = i - 3 if path(i - 2) else i - 1
-            if at(i + 1) == b"as" and at(before) in (b"use", b"crate", b"{", b","):
-                return True
+            if path(i + 2):
+                # `$a::net`, `$a::$b::X`
+                if at(i + 4) in STD_REACH or (at(i + 4) == b"$" and path(i + 6)):
+                    return True
+        if mark == b"std":
             if path(i + 1) and at(i + 3) == b"$":
                 return True
-        elif mark == b"$" and at(i + 1) != b"crate" and path(i + 2) and at(i + 4) in STD_REACH:
-            return True
+            if at(i + 1) == b"as" and at(i - 1) == b"crate" and at(i - 2) == b"extern":
+                return True
+        if not using:
+            if mark == b"use" and at(i + 1) != b"<":
+                groups, using, seen, leaf = [], True, 0, False
+            continue
+        if mark == b":":
+            continue
+        if mark == b"{":
+            groups.append(seen)
+            leaf = False
+        elif mark == b"*":
+            if seen:
+                return True
+            leaf = False
+        elif mark == b"as" and leaf:
+            if seen:
+                return True
+            leaf = False
+        elif mark is not None and (mark[:1].isalpha() or mark[:1] == b"_" or mark[:1] >= b"\x80"):
+            seen, leaf = step(seen, mark), True
+        else:
+            # `,`, `}`, `;` or anything else ends the name.
+            if leaf and seen > 1:
+                return True
+            leaf = False
+            if mark == b",":
+                seen = groups[-1] if groups else 0
+            elif mark == b"}" and groups:
+                seen = groups.pop()
+            else:
+                using = False
     return False
 
 

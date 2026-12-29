@@ -26,7 +26,7 @@ use std::vec::Vec;
 
 mod lex;
 pub use lex::{reads_as_compiler, strip_rust, tokens};
-use lex::{Token, is_mark, is_string, string_at};
+use lex::{Token, is_mark, is_name, is_string, string_at};
 mod reach;
 
 use coilson::{Json, read};
@@ -2041,48 +2041,105 @@ fn std_reach(toks: &Vec<Token>, k: usize) -> bool {
         || is_mark(toks, k, "signal")
 }
 
-/// Is `std` bound to another name, or completed by a macro's variable? Then a
-/// path to IO need not be written `std::`, and the other name isn't followed.
+/// What the path read so far ends in: 1 `std`, 2 `std::os`, 3 `std::os::unix`.
+fn std_step(toks: &Vec<Token>, k: usize, seen: u64) -> u64 {
+    if is_mark(toks, k, "self") {
+        seen
+    } else if is_mark(toks, k, "std") {
+        1
+    } else if seen == 1 && is_mark(toks, k, "os") {
+        2
+    } else if seen == 2 && is_mark(toks, k, "unix") {
+        3
+    } else {
+        0
+    }
+}
+
+/// Can a path to IO be written here without `std::` in front? True where a
+/// `use` item renames `std`, names `std::os` or `std::os::unix`, or takes all
+/// of one of the three with `*`, and where a macro's variable stands for part
+/// of such a path. The other names are not followed.
 fn renamed_std(toks: &Vec<Token>) -> bool {
-    // For each open `{`: did `std::` stand before it?
-    let mut groups: Vec<bool> = Vec::new();
+    // Inside a `use` item: what stood before each open `{`, the path now read,
+    // and whether it has ended in a name or `*` that is bound as it stands.
+    let mut groups: Vec<u64> = Vec::new();
+    let mut using = false;
+    let mut seen: u64 = 0;
+    let mut leaf = false;
     let mut k: usize = 0;
     for _token in toks.iter() {
-        let next = k.saturating_add(1);
-        if is_mark(toks, k, "{") {
-            let after_std = k >= 3 && path_at(toks, k.saturating_sub(2))
-                && is_mark(toks, k.saturating_sub(3), "std");
-            groups.push(after_std);
-        } else if is_mark(toks, k, "}") {
-            let _closed = groups.pop();
-        } else if is_mark(toks, k, "self") && is_mark(toks, next, "as") {
-            if let Some(top) = groups.pop() {
-                groups.push(top);
-                if top {
-                    return true;
-                }
-            }
-        } else if is_mark(toks, k, "std") {
-            // `use std as s`, `use ::std as s`, `extern crate std as s`.
-            let rooted = k >= 2 && path_at(toks, k.saturating_sub(2));
-            let back: usize = if rooted { 3 } else { 1 };
-            if is_mark(toks, next, "as") && k >= back {
-                let before = k.saturating_sub(back);
-                if is_mark(toks, before, "use") || is_mark(toks, before, "crate")
-                    || is_mark(toks, before, "{") || is_mark(toks, before, ",")
-                {
-                    return true;
-                }
-            }
-            if path_at(toks, next) && is_mark(toks, k.saturating_add(3), "$") {
+        let i = k;
+        let next = i.saturating_add(1);
+        k = next;
+        if is_mark(toks, i, "$") && !is_mark(toks, next, "crate") {
+            if using {
                 return true;
             }
-        } else if is_mark(toks, k, "$") && !is_mark(toks, next, "crate")
-            && path_at(toks, k.saturating_add(2)) && std_reach(toks, k.saturating_add(4))
-        {
-            return true;
+            // `$a::net`, `$a::$b::X`
+            let second = i.saturating_add(4);
+            if path_at(toks, i.saturating_add(2))
+                && (std_reach(toks, second)
+                    || (is_mark(toks, second, "$") && path_at(toks, i.saturating_add(6))))
+            {
+                return true;
+            }
         }
-        k = next;
+        if is_mark(toks, i, "std") {
+            if path_at(toks, next) && is_mark(toks, i.saturating_add(3), "$") {
+                return true;
+            }
+            if i >= 2 && is_mark(toks, next, "as") && is_mark(toks, i.saturating_sub(1), "crate")
+                && is_mark(toks, i.saturating_sub(2), "extern")
+            {
+                return true;
+            }
+        }
+        if !using {
+            if is_mark(toks, i, "use") && !is_mark(toks, next, "<") {
+                groups = Vec::new();
+                using = true;
+                seen = 0;
+                leaf = false;
+            }
+        } else if is_mark(toks, i, ":") {
+        } else if is_mark(toks, i, "{") {
+            groups.push(seen);
+            leaf = false;
+        } else if is_mark(toks, i, "*") {
+            if seen > 0 {
+                return true;
+            }
+            leaf = false;
+        } else if is_mark(toks, i, "as") && leaf {
+            if seen > 0 {
+                return true;
+            }
+            leaf = false;
+        } else if is_name(toks, i) {
+            seen = std_step(toks, i, seen);
+            leaf = true;
+        } else {
+            // `,`, `}`, `;` or anything else ends the name.
+            if leaf && seen > 1 {
+                return true;
+            }
+            leaf = false;
+            if is_mark(toks, i, ",") {
+                seen = 0;
+                if let Some(top) = groups.pop() {
+                    groups.push(top);
+                    seen = top;
+                }
+            } else if is_mark(toks, i, "}") {
+                match groups.pop() {
+                    Some(top) => seen = top,
+                    None => using = false,
+                }
+            } else {
+                using = false;
+            }
+        }
     }
     false
 }
