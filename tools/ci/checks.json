@@ -53,6 +53,12 @@
       "rattle_message": "missing metadata.json"
     },
     {
+      "id": "reserved-name",
+      "checks": "no module takes a name that comes with Rattle or this registry",
+      "fixture": "tools/check/testdata:reserved-name",
+      "rattle_message": "the name is reserved for what comes with Rattle and this registry itself: choose another"
+    },
+    {
       "id": "metadata-versions",
       "checks": "metadata.json is JSON (as coilson reads it) with a versions array of strings",
       "fixture": "tools/check/testdata:metadata-versions",
@@ -429,6 +435,10 @@
     }
   ],
   "not_checks": [
+    "rattle",
+    "rattle_registry_tools",
+    "std",
+    "core",
     "  FAIL ",
     "  FAIL allowlist: ",
     "  ok   ",
