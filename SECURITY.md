@@ -306,5 +306,10 @@ For a first-party module, its own repository accepts private reports the same
 way. Published versions are never rewritten; a confirmed malicious version
 is yanked in its module's `metadata.json`, and its artifact's URL is reported
 to the host. The site strikes a yanked version out, says why and links no
-archive for it, and `install.sh` doesn't choose it. If the problem is in Rattle
-itself, report it to the Rattle project instead.
+archive for it, and `install.sh` doesn't choose it.
+
+A yank doesn't reach a project whose `MODULE.bazel.lock` was written before it:
+Bazel goes on building the yanked version without saying so. To be told, run
+`bazel mod deps --lockfile_mode=refresh`.
+
+If the problem is in Rattle itself, report it to the Rattle project instead.
