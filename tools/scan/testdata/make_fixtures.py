@@ -386,6 +386,70 @@ def main(out):
                   "expect": ["tar-name-non-ascii:docs/É.txt", "tar-name-non-ascii:docs/é.txt"],
                   "absent": ["tar-odd-header:twice"], "ci": True})
 
+    # 2g2. Test and example folders count once shipped code takes from them,
+    #      and only the files it takes.
+    net = "use std::net::TcpStream;\n"
+    fs = "use std::fs;\n"
+
+    def library(name, root, *deps, kind="rattle_library", extra=""):
+        return '%s(\n    name = "%s",\n    root = "%s",\n    deps = [%s],\n%s)\n' % (
+            kind, name, root, ", ".join('"%s"' % d for d in deps), extra)
+
+    def reach(name, files, expect=(), absent=()):
+        f = base(name, "1.0.0")
+        f.update(files)
+        cases.append({"name": "folders: " + name[len("fx_reach_"):],
+                      "fixtures": [write(name, "1.0.0", tar_bytes(name + "-1.0.0", f))],
+                      "expect": list(expect), "absent": list(absent), "ci": True})
+
+    reach("fx_reach_label", {"BUILD.bazel": CLEAN_BUILD + library("more", "src/more.rt", "//tests/helper"),
+                             "tests/helper/lib.rt": net, "tests/other.rt": fs},
+          expect=["cap-net"])
+    reach("fx_reach_file", {"bench/BUILD.bazel": library("bench", "//:examples/bench.rt", kind="rattle_binary"),
+                            "examples/bench.rt": net, "examples/other.rt": fs},
+          expect=["cap-net"], absent=["cap-fs"])
+    reach("fx_reach_mod", {"src/lib.rt": CLEAN_LIB + "mod examples;\n", "src/examples/mod.rt": "mod deeper;\n" + net,
+                           "src/examples/deeper.rt": fs},
+          expect=["cap-net", "cap-fs"])
+    reach("fx_reach_inline", {"src/lib.rt": CLEAN_LIB + "pub mod tests {\n    mod socket;\n}\n", "src/tests/socket.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_path", {"src/more.rs": '#[path = "../tests/common/net.rs"]\nmod net;\n',
+                            "tests/common/net.rs": net + "mod deeper;\n", "tests/common/deeper.rs": fs,
+                            "tests/common/other.rs": "use std::env;\n"},
+          expect=["cap-net", "cap-fs"], absent=["cap-env"])
+    reach("fx_reach_root", {"BUILD.bazel": library("fx_reach_root", "examples/lib.rt"), "examples/lib.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_target", {"BUILD.bazel": library("lib", "src/lib.rt", ":helper") + library("helper", "testdata/helper.rt"),
+                              "testdata/helper.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_list", {"BUILD.bazel": ('load("@rattle//bazel:rules.bzl", "rattle_library")\nD = ["//tests:helper"]\n'
+                                             + library("t", "src/lib.rt", kind="rattle_test")
+                                             + 'rattle_library(\n    name = "lib",\n    deps = D,\n)\n'),
+                             "tests/helper.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_own", {"BUILD.bazel": CLEAN_BUILD + library("more", "src/more.rt", "@fx_reach_own//tests:helper"),
+                           "tests/helper.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_alias", {"MODULE.bazel": module_bazel("fx_reach_alias", "1.0.0").replace("module(", 'module(repo_name = "me", ', 1),
+                             "BUILD.bazel": CLEAN_BUILD + library("more", "src/more.rt", "@@me+//tests:helper"),
+                             "tests/helper.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_path_folder", {"src/more.rs": '#[path = "../tests/deep.rs"]\nmod inner {\n    mod helper;\n}\n',
+                                   "tests/deep.rs/helper.rs": net},
+          expect=["cap-net"])
+    reach("fx_reach_nothing", {
+        "src/lib.rt": CLEAN_LIB + "#[cfg(test)]\nmod tests;\n#[cfg(test)]\n#[allow(dead_code)]\npub mod examples;\n",
+        "src/tests/mod.rt": net, "src/examples.rt": "", "src/examples/mod.rt": fs,
+        "BUILD.bazel": (CLEAN_BUILD + library("side", "tests/side.rt", ":lib")
+                        + library("t", "tests/side.rt", "//tests/helper", "@fx_reach_nothing//tests:helper", kind="rattle_test")
+                        + library("other", "src/other.rt", "@rattle//tests/helper:x")
+                        + library("more", "src/more.rt", "//crates/client:client",
+                                  extra='    visibility = ["//examples:__subpackages__"],\n')),
+        "tests/side.rt": net, "tests/helper/lib.rt": fs, "crates/client/src/lib.rt": "",
+        "crates/client/examples/serve.rt": net, "examples/shown.rt": fs},
+          absent=["cap-net", "cap-fs"])
+    cases[-1]["pass"] = True
+
     # 2h. Names that would look like another line of the report, or reorder or
     #     hide part of their own line. A literal % must be escaped too.
     p = "fx_lines-1.0.0"

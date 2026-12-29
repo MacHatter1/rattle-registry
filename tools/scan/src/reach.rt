@@ -1,0 +1,543 @@
+//! What shipped code takes from the folders that `shipped` leaves out: test and
+//! example folders count for capabilities once something shipped names what is
+//! in them. tools/ci/scan.py has the same rules.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::vec::Vec;
+
+use crate::lex::{Token, is_mark, string_at, word_at};
+use crate::{Caps, at, basename, dirname, ends, find_from, no_caps, owned, push_all, rest_of, same, shipped, squeeze, sub, union};
+
+/// A file in more folders than this counts whatever takes it.
+const DEEPEST: usize = 32;
+
+/// What a source file takes modules from.
+#[derive(Drop)]
+pub struct Taken {
+    files: Vec<Vec<u8>>,
+    folders: Vec<Vec<u8>>,
+}
+
+#[derive(Drop)]
+struct Held {
+    path: Vec<u8>,
+    taken: Taken,
+    caps: Caps,
+    unconfined: usize,
+    partial: usize,
+}
+
+/// A label of a named repository, after its `//`.
+#[derive(Drop)]
+struct Outer {
+    repo: Vec<u8>,
+    rest: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Target {
+    name: Vec<u8>,
+    root: Vec<u8>,
+}
+
+/// What has been taken so far, and the files that wait to be.
+#[derive(Drop)]
+pub struct Reach {
+    files: Vec<Vec<u8>>,
+    folders: Vec<Vec<u8>>,
+    held: Vec<Held>,
+    targets: Vec<Target>,
+    named: BTreeSet<Vec<u8>>,
+    /// The names this module gives its own repository.
+    own: BTreeSet<Vec<u8>>,
+    /// Labels that name a repository, until `own` is complete.
+    outer: Vec<Outer>,
+}
+
+/// What the held files that are taken add.
+#[derive(Drop, Clone, Copy)]
+pub struct Extra {
+    pub caps: Caps,
+    pub unconfined: usize,
+    pub partial: usize,
+}
+
+pub fn new(module: &[u8]) -> Reach {
+    let mut named: BTreeSet<Vec<u8>> = BTreeSet::new();
+    named.insert(owned(module));
+    let mut own: BTreeSet<Vec<u8>> = BTreeSet::new();
+    own.insert(owned(module));
+    Reach {
+        files: Vec::new(),
+        folders: Vec::new(),
+        held: Vec::new(),
+        targets: Vec::new(),
+        named: named,
+        own: own,
+        outer: Vec::new(),
+    }
+}
+
+/// One step of a path: `..` leaves a folder, `.` and nothing stay.
+fn settle(out: &mut Vec<u8>, seg: &[u8]) {
+    if same(seg, "..".as_bytes()) {
+        let keep = dirname(out.as_slice()).len();
+        for _ in keep..out.len() {
+            out.pop();
+        }
+    } else if seg.len() > 0 && !same(seg, ".".as_bytes()) {
+        if out.len() > 0 {
+            out.push(47);
+        }
+        push_all(out, seg);
+    }
+}
+
+/// `path` from `folder`, with `.` and `..` worked out.
+fn joined(folder: &[u8], path: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut seg: Vec<u8> = Vec::new();
+    for &c in folder.iter() {
+        if c == 47 {
+            settle(&mut out, seg.as_slice());
+            seg = Vec::new();
+        } else {
+            seg.push(c);
+        }
+    }
+    settle(&mut out, seg.as_slice());
+    seg = Vec::new();
+    for &c in path.iter() {
+        if c == 47 {
+            settle(&mut out, seg.as_slice());
+            seg = Vec::new();
+        } else {
+            seg.push(c);
+        }
+    }
+    settle(&mut out, seg.as_slice());
+    out
+}
+
+/// A file name without its last extension.
+fn stem(name: &[u8]) -> &[u8] {
+    let mut cut: usize = name.len();
+    let mut i: usize = 0;
+    for &c in name.iter() {
+        if c == 46 {
+            cut = i;
+        }
+        i = i.saturating_add(1);
+    }
+    sub(name, 0, cut)
+}
+
+/// Is the attribute that opens at `start` and closes at `end` `#[cfg(test)]`?
+fn cfg_test(toks: &Vec<Token>, start: usize, end: usize) -> bool {
+    end == start.saturating_add(6)
+        && is_mark(toks, start, "#")
+        && is_mark(toks, start.saturating_add(1), "[")
+        && is_mark(toks, start.saturating_add(2), "cfg")
+        && is_mark(toks, start.saturating_add(3), "(")
+        && is_mark(toks, start.saturating_add(4), "test")
+        && is_mark(toks, start.saturating_add(5), ")")
+        && is_mark(toks, start.saturating_add(6), "]")
+}
+
+/// The files and folders that `mod` lines and path attributes name. A `mod`
+/// under `#[cfg(test)]` is in no build but a test's.
+pub fn source_taken(rel: &[u8], toks: &Vec<Token>) -> Taken {
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    let mut folders: Vec<Vec<u8>> = Vec::new();
+    let here = dirname(rel);
+    // A crate root or `mod.rs` has its modules beside it, any other file below
+    // a folder of its own name.
+    let beside = joined(here, stem(basename(rel)));
+    let mut test_only = false;
+    let mut depth: usize = 0;
+    let mut start: usize = 0;
+    for i in 0..toks.len() {
+        if is_mark(toks, i, "path") && is_mark(toks, i.saturating_add(1), "=") {
+            if let Some(name) = string_at(toks, i.saturating_add(2)) {
+                files.push(joined(here, name));
+                files.push(joined(beside.as_slice(), name));
+                // On an inline `mod`, it names a folder.
+                folders.push(joined(here, name));
+                folders.push(joined(beside.as_slice(), name));
+            }
+        }
+        if is_mark(toks, i, "mod") && !(test_only && depth == 0) {
+            if let Some(name) = word_at(toks, i.saturating_add(1)) {
+                if is_mark(toks, i.saturating_add(2), ";") {
+                    let at_here = joined(here, name);
+                    let at_beside = joined(beside.as_slice(), name);
+                    add_module(&mut files, at_here.as_slice());
+                    add_module(&mut files, at_beside.as_slice());
+                } else if is_mark(toks, i.saturating_add(2), "{") {
+                    folders.push(joined(here, name));
+                    folders.push(joined(beside.as_slice(), name));
+                }
+            }
+        }
+        if depth > 0 {
+            if is_mark(toks, i, "[") {
+                depth = depth.saturating_add(1);
+            } else if is_mark(toks, i, "]") {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && cfg_test(toks, start, i) {
+                    test_only = true;
+                }
+            }
+        } else if is_mark(toks, i, "#") && is_mark(toks, i.saturating_add(1), "[") {
+        } else if is_mark(toks, i, "[") && i > 0 && is_mark(toks, i.saturating_sub(1), "#") {
+            depth = 1;
+            start = i.saturating_sub(1);
+        } else if !is_mark(toks, i, "pub") {
+            test_only = false;
+        }
+    }
+    Taken { files: files, folders: folders }
+}
+
+/// The four files that can hold the module at `place`.
+fn add_module(files: &mut Vec<Vec<u8>>, place: &[u8]) {
+    files.push(tailed(place, ".rs"));
+    files.push(tailed(place, ".rt"));
+    files.push(tailed(place, "/mod.rs"));
+    files.push(tailed(place, "/mod.rt"));
+}
+
+fn tailed(head: &[u8], tail: &str) -> Vec<u8> {
+    let mut out = owned(head);
+    push_all(&mut out, tail.as_bytes());
+    out
+}
+
+/// A shipped source file takes what it names.
+pub fn take_from(reach: &mut Reach, taken: Taken) {
+    for f in taken.files.iter() {
+        reach.files.push(owned(f.as_slice()));
+    }
+    for d in taken.folders.iter() {
+        reach.folders.push(owned(d.as_slice()));
+    }
+}
+
+/// A source file of a left-out folder waits until something takes it.
+pub fn hold(reach: &mut Reach, path: &[u8], taken: Taken, caps: Caps, unconfined: usize, partial: usize) {
+    reach.held.push(Held { path: owned(path), taken: taken, caps: caps, unconfined: unconfined, partial: partial });
+}
+
+/// The string after `key="` in a squeezed call, or nothing.
+fn call_value(call: &[u8], key: &str) -> Vec<u8> {
+    let needle = tailed(key.as_bytes(), "=\"");
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    let mut found = false;
+    for _ in call.iter() {
+        if !found && rest_of(call, i).starts_with(needle.as_slice())
+            && (i == 0 || !crate::is_ident(at(call, i.saturating_sub(1))))
+        {
+            found = true;
+            let from = i.saturating_add(needle.len());
+            if let Some(end) = find_from(call, "\"".as_bytes(), from) {
+                push_all(&mut out, sub(call, from, end));
+            }
+        }
+        i = i.saturating_add(1);
+    }
+    out
+}
+
+/// What a label in the BUILD file of the folder `here` names.
+fn label(reach: &mut Reach, here: &[u8], text: &[u8]) {
+    // Who may see a target, not what it takes.
+    if ends(text, "__pkg__") || ends(text, "__subpackages__") {
+        return;
+    }
+    let mut absolute = text.starts_with("//".as_bytes());
+    let mut body: &[u8] = rest_of(text, 2);
+    if text.starts_with("@".as_bytes()) {
+        let mut from: usize = 0;
+        let mut i: usize = 0;
+        for &c in text.iter() {
+            if i == from && c == 64 {
+                from = from.saturating_add(1);
+            }
+            i = i.saturating_add(1);
+        }
+        let after = rest_of(text, from);
+        let slashes = match find_from(after, "//".as_bytes(), 0) {
+            Some(k) => k,
+            None => return,
+        };
+        body = rest_of(after, slashes.saturating_add(2));
+        if slashes > 0 {
+            // A canonical name ends in `+` or `~`.
+            let mut keep: usize = 0;
+            let mut k: usize = 0;
+            for &c in sub(after, 0, slashes).iter() {
+                k = k.saturating_add(1);
+                if c != 43 && c != 126 {
+                    keep = k;
+                }
+            }
+            reach.outer.push(Outer { repo: owned(sub(after, 0, keep)), rest: owned(body) });
+            return;
+        }
+        absolute = true;
+    }
+    let mut package: &[u8] = here;
+    let mut name: &[u8] = &[];
+    let mut colon = true;
+    if absolute {
+        match find_from(body, ":".as_bytes(), 0) {
+            Some(k) => {
+                package = sub(body, 0, k);
+                name = rest_of(body, k.saturating_add(1));
+            }
+            None => {
+                package = body;
+                colon = false;
+            }
+        }
+    } else if text.starts_with(":".as_bytes()) {
+        name = rest_of(text, 1);
+    } else {
+        return;
+    }
+    if colon {
+        reach.named.insert(owned(name));
+        reach.files.push(joined(package, name));
+    }
+    // A whole package only when its path is one that `shipped` leaves out.
+    let build = joined(package, "BUILD".as_bytes());
+    if !shipped(build.as_slice()) && !ends(name, ".rs") && !ends(name, ".rt") {
+        reach.folders.push(joined(package, &[]));
+    }
+}
+
+/// No bracket.
+const UNOPENED: usize = 0xffff_ffff;
+
+/// One top-level call of a BUILD file, with what stands before it. `opened` is
+/// where the call's own bracket is, if it has one.
+fn one_call(reach: &mut Reach, rel: &[u8], call: &[u8], opened: usize) {
+    let head: &[u8] = if opened < UNOPENED { sub(call, 0, opened.saturating_add(1)) } else { &[] };
+    let inside = rest_of(call, opened);
+    let here = dirname(rel);
+    let mut read: &[u8] = call;
+    if ends(head, "test(") {
+        // What stands before the call, a list say.
+        read = sub(call, 0, opened);
+    } else if ends(head, "library(") {
+        let name = call_value(inside, "name");
+        let root = call_value(inside, "root");
+        reach.targets.push(Target { name: name, root: joined(here, root.as_slice()) });
+    } else if same(rel, "MODULE.bazel".as_bytes()) && ends(head, "module(")
+        && !(head.len() > 7 && crate::is_ident(at(head, head.len().saturating_sub(8))))
+    {
+        let name = call_value(inside, "repo_name");
+        if name.len() > 0 {
+            reach.own.insert(owned(name.as_slice()));
+            reach.named.insert(name);
+        }
+    }
+    let mut quote: u8 = 0;
+    let mut skip = false;
+    let mut text: Vec<u8> = Vec::new();
+    for &c in read.iter() {
+        if quote == 0 {
+            if c == 34 || c == 39 {
+                quote = c;
+                text = Vec::new();
+            }
+        } else if skip {
+            skip = false;
+            text.push(c);
+        } else if c == 92 {
+            skip = true;
+            text.push(c);
+        } else if c == quote {
+            quote = 0;
+            label(reach, here, text.as_slice());
+        } else {
+            text.push(c);
+        }
+    }
+}
+
+/// The labels and library roots of a shipped BUILD or `.bzl` file, its `#`
+/// comments already gone.
+pub fn build_file(reach: &mut Reach, rel: &[u8], code: &[u8]) {
+    let squeezed = squeeze(code);
+    let mut opened: usize = UNOPENED;
+    let mut quote: u8 = 0;
+    let mut skip = false;
+    let mut depth: usize = 0;
+    let mut call: Vec<u8> = Vec::new();
+    for &c in squeezed.iter() {
+        call.push(c);
+        if skip {
+            skip = false;
+        } else if quote != 0 {
+            if c == 92 {
+                skip = true;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else if c == 34 || c == 39 {
+            quote = c;
+        } else if c == 40 {
+            if depth == 0 {
+                opened = call.len().saturating_sub(1);
+            }
+            depth = depth.saturating_add(1);
+        } else if c == 41 && depth > 0 {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                one_call(reach, rel, call.as_slice(), opened);
+                call = Vec::new();
+                opened = UNOPENED;
+            }
+        }
+    }
+    one_call(reach, rel, call.as_slice(), opened);
+}
+
+/// Lists of held files by a key, each file in as many as it has keys.
+#[derive(Drop)]
+struct Index {
+    heads: BTreeMap<Vec<u8>, usize>,
+    held: Vec<usize>,
+    next: Vec<usize>,
+}
+
+fn index() -> Index {
+    Index { heads: BTreeMap::new(), held: Vec::new(), next: Vec::new() }
+}
+
+/// The end of a list.
+const NONE: usize = 0xffff_ffff;
+
+fn list(ix: &mut Index, key: &[u8], held: usize) {
+    let owned_key = owned(key);
+    let before = match ix.heads.get(&owned_key) {
+        Some(n) => *n,
+        None => NONE,
+    };
+    ix.heads.insert(owned_key, ix.held.len());
+    ix.held.push(held);
+    ix.next.push(before);
+}
+
+/// The files that are taken, each once, in the order they were.
+#[derive(Drop)]
+struct Queue {
+    seen: BTreeSet<usize>,
+    order: Vec<usize>,
+}
+
+fn take(q: &mut Queue, i: usize) {
+    if !q.seen.contains(&i) {
+        q.seen.insert(i);
+        q.order.push(i);
+    }
+}
+
+/// Take every file listed under `key`, the first time it is asked for.
+fn take_listed(q: &mut Queue, ix: &Index, done: &mut BTreeSet<Vec<u8>>, key: &[u8]) {
+    let owned_key = owned(key);
+    if done.contains(&owned_key) {
+        return;
+    }
+    let mut n = match ix.heads.get(&owned_key) {
+        Some(head) => *head,
+        None => NONE,
+    };
+    done.insert(owned_key);
+    for _ in 0..ix.held.len() {
+        if let Some(i) = ix.held.get(n) {
+            take(q, *i);
+        }
+        n = match ix.next.get(n) {
+            Some(after) => *after,
+            None => NONE,
+        };
+    }
+}
+
+/// What the held files that shipped code takes add, those that they take in
+/// turn among them.
+pub fn extra(reach: &mut Reach) -> Extra {
+    let mut mine: Vec<Vec<u8>> = Vec::new();
+    for o in reach.outer.iter() {
+        if reach.own.contains(&o.repo) {
+            let mut text = owned("//".as_bytes());
+            push_all(&mut text, o.rest.as_slice());
+            mine.push(text);
+        }
+    }
+    for text in mine.iter() {
+        label(reach, &[], text.as_slice());
+    }
+    let mut by_path = index();
+    let mut by_folder = index();
+    let mut q = Queue { seen: BTreeSet::new(), order: Vec::new() };
+    let mut i: usize = 0;
+    for h in reach.held.iter() {
+        let path = h.path.as_slice();
+        list(&mut by_path, path, i);
+        let mut folders: usize = 0;
+        let mut k: usize = 0;
+        for &c in path.iter() {
+            if c == 47 {
+                folders = folders.saturating_add(1);
+                if k > 0 && folders <= DEEPEST {
+                    list(&mut by_folder, sub(path, 0, k), i);
+                }
+            }
+            k = k.saturating_add(1);
+        }
+        if folders > DEEPEST {
+            take(&mut q, i);
+        }
+        i = i.saturating_add(1);
+    }
+    let mut files_done: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut folders_done: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for f in reach.files.iter() {
+        take_listed(&mut q, &by_path, &mut files_done, f.as_slice());
+    }
+    for t in reach.targets.iter() {
+        if reach.named.contains(&t.name) {
+            take_listed(&mut q, &by_path, &mut files_done, t.root.as_slice());
+        }
+    }
+    for d in reach.folders.iter() {
+        take_listed(&mut q, &by_folder, &mut folders_done, d.as_slice());
+    }
+    let mut out = Extra { caps: no_caps(), unconfined: 0, partial: 0 };
+    for k in 0..reach.held.len() {
+        let next = match q.order.get(k) {
+            Some(n) => Some(*n),
+            None => None,
+        };
+        if let Some(n) = next {
+            if let Some(h) = reach.held.get(n) {
+                out = Extra {
+                    caps: union(out.caps, h.caps),
+                    unconfined: out.unconfined.saturating_add(h.unconfined),
+                    partial: out.partial.saturating_add(h.partial),
+                };
+                for f in h.taken.files.iter() {
+                    take_listed(&mut q, &by_path, &mut files_done, f.as_slice());
+                }
+                for d in h.taken.folders.iter() {
+                    take_listed(&mut q, &by_folder, &mut folders_done, d.as_slice());
+                }
+            }
+        }
+    }
+    out
+}
