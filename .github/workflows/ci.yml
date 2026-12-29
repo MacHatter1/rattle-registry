@@ -259,3 +259,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Droplet check unit tests
         run: python3 -m unittest discover -s tools/droplet-check -v
+      - name: Proof runner unit tests
+        run: python3 -m unittest discover -s tools/proofs -v
