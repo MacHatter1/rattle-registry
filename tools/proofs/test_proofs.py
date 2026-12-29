@@ -109,12 +109,12 @@ class Claims(unittest.TestCase):
 
 
 def rule(name, stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), proved=True, later=False, tags=(),
-         unproved=()):
+         unproved=(), needs=()):
     attributes = [{"name": "proved", "booleanValue": proved}, {"name": "proves_on_build", "booleanValue": not later},
                   {"name": "tags", "stringListValue": list(tags)}, {"name": "unproved", "stringListValue": list(unproved)},
                   {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"}]
     return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": "_library", "definitionStack": list(stack),
-                                               "attribute": attributes}})
+                                               "attribute": attributes, "ruleInput": list(needs)}})
 
 
 class Targets(unittest.TestCase):
@@ -134,6 +134,16 @@ class Targets(unittest.TestCase):
         lines = [rule("@a//:a"), rule("@a//lib/testing:b"), rule("@a//tests/cases:cases"), rule("@a//x/examples:e"),
                  rule("@a//:tests")]
         self.assertEqual([t[0] for t in proofs.built_targets(lines)], ["@a//:a", "@a//lib/testing:b", "@a//:tests"])
+
+    def test_keeps_what_a_kept_target_needs_over_several_steps(self):
+        alias = json.dumps({"type": "RULE", "rule": {"name": "@a//:via", "ruleClass": "alias",
+                                                     "ruleInput": ["@a//testdata:helper"]}})
+        lines = [rule("@a//:a", needs=["@a//:via", "@a//:r.rt", "@a//:a.tests"]), rule("@a//:a.tests", tags=["manual"]), alias,
+                 rule("@a//testdata:helper", proved=False, needs=["@a//tests:deeper"]),
+                 rule("@a//tests:deeper", tags=["manual"]), rule("@a//tests:alone", proved=False),
+                 rule("@a//:hand", tags=["manual"], needs=["@a//examples:e"]), rule("@a//examples:e")]
+        self.assertEqual([(t[0], t[1]) for t in proofs.built_targets(lines)],
+                         [("@a//:a", True), ("@a//testdata:helper", False), ("@a//tests:deeper", True)])
 
     def test_a_label_of_the_module_is_a_path_in_it(self):
         self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
