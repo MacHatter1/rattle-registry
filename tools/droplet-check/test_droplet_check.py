@@ -2231,9 +2231,9 @@ class EndToEnd(unittest.TestCase):
         # main's own data goes too, so what main already fails is not blamed on the pull request
         self.assertEqual(sorted(members(sent["baseline.tar"])), ["bazel_registry.json", "modules/m/metadata.json",
                                                                  "security/allowlist.json", "site/catalog.json"])
-        # pending, then the verdict, on the PR's head
+        # waiting, running, then the verdict, on the PR's head
         self.assertEqual([s[:2] for s in self.gh.statuses() if s[0] == self.head[:7]],
-                         [(self.head[:7], "pending"), (self.head[:7], "failure")])
+                         [(self.head[:7], "pending"), (self.head[:7], "pending"), (self.head[:7], "failure")])
         posts = [b for m, p, b in self.gh.writes if p.endswith("/issues/3/comments")]
         self.assertEqual(len(posts), 1)
         body = posts[0]["body"]
@@ -2526,7 +2526,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([p.get("pr/2") for p in polls], ["success"] + [None] * dc.BURST_TRIES)
             self.assertEqual(tried, [dc.FETCH_TIME] * dc.BURST_TRIES)
             # GitHub has heard of it once, and a run that has nothing new to say is no failure.
-            self.assertEqual([b["state"] for _, path, b in self.gh.writes if path.endswith("/statuses/" + self.head)], ["error"])
+            self.assertEqual([b["state"] for _, path, b in self.gh.writes if path.endswith("/statuses/" + self.head)], ["pending", "error"])
             quiet = self.checker(d)
             self.assertEqual((quiet.run(), quiet.broke), ({"pr/3": "waiting"}, False))
             self.assertEqual(dc.previous(self.db, "pr/3", self.head),

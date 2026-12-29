@@ -2983,6 +2983,18 @@ class Checker:
             members = self._members[sha]
             last = self.last_status(sha)
             owners = ",".join(sorted(members))
+            if not last and not any(previous(self.db, t, sha) for t in members):
+                # A new head: say at once that it waits for its turn.
+                target = next((t for t in members if t in heads), None)
+                if target:
+                    try:
+                        self.publish(target, sha, "pending", "waiting for the Rattle validator")
+                    except sqlite3.Error:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        self.log("%s: status still due (%s)" % (sha[:7], type(e).__name__))
+                        self.broke = True
+                continue
             if len(members) > 1:
                 if last == (owners, self.shared_state(sha)[0]):
                     continue

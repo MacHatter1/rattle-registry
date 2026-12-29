@@ -193,6 +193,14 @@ class SharedStatus(unittest.TestCase):
         self.poll()
         self.visible("success", 4)
 
+    def test_a_new_head_is_pending_before_anything_is_checked(self):
+        self.gh.open_prs(3)
+        self.moves_while_planning(3)  # the check is put off, so only the start of the poll can have said anything
+        self.assertEqual(self.poll(), ["pending"])
+        self.visible("pending")
+        self.assertEqual(self.gh.visible[self.head]["description"], "waiting for the Rattle validator")
+        self.assertEqual(self.poll(), [])  # it is said once
+
     def test_error_beats_missing_and_failure_beats_error(self):
         self.repo.droplet.up = False
         self.poll(only="3")
@@ -308,7 +316,7 @@ class SharedStatus(unittest.TestCase):
                 self.assertEqual(self.poll(only="3"), [])
                 self.assertIsNone(dc.previous(self.repo.db, "pr/3", self.head))
                 self.assertEqual(self.asked.count(("rev-list", "main")), 1)
-        self.assertEqual(self.poll(1, only="3"), ["pending", "success"])
+        self.assertEqual(self.poll(1, only="3"), ["pending", "pending", "success"])
 
     def two_heads(self):
         """The second pull request has a commit more."""
@@ -444,7 +452,7 @@ class SharedStatus(unittest.TestCase):
     def test_an_outage_is_said_until_there_is_a_verdict(self):
         self.gh.open_prs(3)
         self.repo.droplet.up = False
-        self.assertEqual(self.poll(), ["error"])
+        self.assertEqual(self.poll(), ["pending", "error"])
         self.assertEqual(self.poll(), [])
         self.repo.droplet.up = True
         self.assertEqual(self.poll(1), ["success"])
