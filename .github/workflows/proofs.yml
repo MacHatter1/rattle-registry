@@ -87,7 +87,8 @@ jobs:
           printf 'module(name = "proof_library")\nbazel_dep(name = "rattle")\nlocal_path_override(module_name = "rattle", path = "%s")\n' \
               "$RUNNER_TEMP/rattle/rattle" > MODULE.bazel
           touch BUILD.bazel
-          "$RUNNER_TEMP/bazel" build --disk_cache="$RUNNER_TEMP/library-cache" @rattle//library/...
+          "$RUNNER_TEMP/bazel" build --disk_cache="$RUNNER_TEMP/library-cache" --sandbox_default_allow_network=false \
+              @rattle//library/std @rattle//library/core
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: steps.built.outputs.cache-hit != 'true'
         with:
