@@ -38,16 +38,26 @@ Then depend on a module normally:
 # MODULE.bazel
 bazel_dep(name = "rattle_crypto", version = "0.3.0")
 
-# The Rattle toolchain itself publishes no versioned releases yet, so it still
-# needs an override. Point it at a pinned commit, or a local checkout:
+# Rattle itself publishes no versioned releases, and a fresh clone has no compiler
+# until ./bootstrap.sh has run, so it has to be a local checkout. Keep this in
+# your own MODULE.bazel: bzlmod honours overrides only from the root module.
 bazel_dep(name = "rattle")
-git_override(
+local_path_override(
     module_name = "rattle",
-    remote = "https://github.com/anthropics/rattle.git",
-    commit = "<pin a commit>",
-    strip_prefix = "rattle",
+    path = "../rattle/rattle",  # wherever your checkout is
 )
 ```
+
+To get that checkout, beside your project:
+
+```sh
+git clone https://github.com/anthropics/rattle.git ../rattle
+git -C ../rattle checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
+(cd ../rattle/rattle && ./bootstrap.sh)
+```
+
+That is the commit the registry's own tools are built with. A library may need
+another one.
 
 ## What's in it
 
