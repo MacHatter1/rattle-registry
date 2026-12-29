@@ -170,6 +170,43 @@ class Targets(unittest.TestCase):
         self.assertIsNone(proofs.source_path("@ab//:x.rt", "a"))
 
 
+class BazelAnswers(unittest.TestCase):
+    def node(self, key, deps=(), extensions=()):
+        return {"key": key, "name": key.split("@")[0], "version": key.split("@")[1] if "@" in key else "",
+                "dependencies": list(deps), "extensionUsages": [{"key": e} for e in extensions]}
+
+    def test_the_graph_names_listed_dependencies_and_what_else_could_run(self):
+        cc = self.node("rules_cc@1.0", extensions=["//:of_rules_cc"])
+        rattle = self.node("rattle@_", [cc])
+        dep = self.node("dep@1.2", extensions=["//:dep_ext"])
+        module = self.node("a@_", [dep, self.node("outside@3.0"), {"key": "rattle@_", "name": "rattle"},
+                                   {"key": "rules_cc@1.0", "name": "rules_cc"}], ["//:x.bzl repo"])
+        deps, runs = proofs.graph_answers(self.node("<root>", [module, rattle]), "a", {"a", "dep", "other"})
+        self.assertEqual(deps, {"dep": "1.2"})
+        self.assertEqual(runs, ["a uses an extension: //:x.bzl repo", "dep uses an extension: //:dep_ext",
+                                "depends on outside, which is not in this registry"])
+
+    def test_the_rules_say_what_is_taken_for_granted_however_it_is_spelled(self):
+        def line(name, cls="_library", stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), **values):
+            attributes = [{"name": k, ("stringListValue" if isinstance(v, list) else "stringValue"): v}
+                          for k, v in values.items()]
+            return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": cls, "attribute": attributes,
+                                                       "definitionStack": list(stack)}})
+
+        takes, runs = proofs.rule_answers([
+            line("@a//:plain", logic="@rattle//bazel:checked_logic", axioms=[], unproved=[]),
+            line("@a//:odd", axioms=["Prim.Axiom.lem"], logic="@a//:mine"),
+            line("@@dep+//:part", unproved=["m"]),
+            line("@a//:files", "filegroup", ()), line("@a//:g", "genrule", ()),
+            line("@a//:own", "_library", ("/b/external/a+/defs.bzl:1:1: <toplevel>",)),
+            line("@a//:alias", "alias", ("/b/external/a+/defs.bzl:1:1: <toplevel>",)),
+            line("@a//:logic", "rattle_logic", ("/b/external/rattle+/bazel/proofs.bzl:9:1: <toplevel>",)),
+            line("@a//:plain.tests", unproved=["tests"], axioms=["x.y"])],
+            {"@a//:plain", "@a//:odd", "@@dep+//:part"})
+        self.assertEqual(takes, {"a": {"hatch-axioms", "hatch-logic"}, "dep": {"hatch-unproved"}})
+        self.assertEqual(runs, {"a": {"the rule genrule", "the rule _library", "the rule alias"}})
+
+
 class Network(unittest.TestCase):
     OPEN_THEN_CLOSED = {"curl": [0, 7], "getent": [0, 2], "server": ["41", "41"]}
 
