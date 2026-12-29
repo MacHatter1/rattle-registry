@@ -129,15 +129,20 @@ done < "$WORK/required"
 
 # --- 4. finalize and release ----------------------------------------------
 
+# A refused call still answers, with an error where the result should be. Then nothing new is online, so say so and fail.
 echo "Finalizing"
-auth -X PATCH "$API/$VERSION?update_mask=status" \
+STATUS="$(auth -X PATCH "$API/$VERSION?update_mask=status" \
   -H "Content-Type: application/json" -d '{"status": "FINALIZED"}' \
-  | jq -r '"  " + (.status // "unknown")'
+  | jq -r '.status // "unknown"')"
+echo "  $STATUS"
+[ "$STATUS" = FINALIZED ] || { echo "error: the version was not finalized: nothing new is online" >&2; exit 1; }
 
 echo "Releasing"
-auth -X POST "$API/sites/$SITE/releases?versionName=$VERSION" \
+RELEASE="$(auth -X POST "$API/sites/$SITE/releases?versionName=$VERSION" \
   -H "Content-Type: application/json" -d '{}' \
-  | jq -r '"  release " + (.name // "failed")'
+  | jq -r '.name // empty')"
+[ -n "$RELEASE" ] || { echo "error: the release failed: nothing new is online" >&2; exit 1; }
+echo "  release $RELEASE"
 
 echo ""
 echo "Live at https://$SITE.web.app"
