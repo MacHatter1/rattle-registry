@@ -1,7 +1,8 @@
 # Builds the pinned Rattle compiler from source and keeps it in this repository's
 # cache, for later jobs that only restore it. Runs on main alone and sees no
-# submitted file. GitHub drops a cache that nobody restores for seven days, so the
-# schedule restores it every few days.
+# submitted file. GitHub drops a cache that nobody restores for seven days, and
+# sooner the oldest ones while a repository is over its size limit, so the
+# schedule restores it daily.
 name: compiler cache
 
 on:
@@ -9,7 +10,7 @@ on:
     branches: [main]
     paths: [.github/workflows/compiler-cache.yml, tools/ci/rattle.sh, tools/ci/seed-rattle.sh]
   schedule:
-    - cron: "17 3 */4 * *"
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:

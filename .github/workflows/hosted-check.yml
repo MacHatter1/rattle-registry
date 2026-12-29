@@ -1,0 +1,72 @@
+# The droplet check on GitHub's own machines, beside the droplet until the two have agreed long enough. It reports to
+# the run's summary and log, and writes nothing to the repository: no status, no comment.
+#
+# It runs main's copy of this file (workflow_run after `validate`, or by hand), never a pull request's, and builds
+# main's tools alone: what a pull request brings is only ever data. It reads submitted data, only restores caches and
+# saves none. `hosted validator` builds the validator and keeps it in the cache.
+name: hosted check
+
+on:
+  workflow_run:
+    workflows: [validate]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "What to check: main:SHA or pr/N, several separated by spaces"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  RATTLE_CACHE_KEY: rattle-linux-x64-3237c1496bb7566637d2bacf51c67d8c984d4e56-f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+  BAZEL_VERSION: "9.4.0"
+  BAZEL_SHA256: f7d70d1e2a3d34957b5dfe9c6af5951d86067c3ae0da424bbd8418c01fad7685
+
+jobs:
+  check:
+    name: Check beside the droplet
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled')
+    runs-on: ubuntu-24.04
+    # A replay onto an older main builds that main's validator first.
+    timeout-minutes: 355
+    concurrency:
+      group: hosted-check-${{ github.event.workflow_run.head_sha || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Pinned Rattle source
+        run: bash tools/ci/rattle.sh source
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/rattle/rattle/build/rattle
+          key: ${{ env.RATTLE_CACHE_KEY }}
+          fail-on-cache-miss: true
+      - name: Key of main's tools
+        id: tools
+        run: echo "key=$(python3 tools/droplet-check/hosted.py --key "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/hosted-check/check/bin
+          key: validator-${{ env.RATTLE_CACHE_KEY }}-${{ steps.tools.outputs.key }}
+      - name: Verified compiler and pinned Bazel
+        run: |
+          bash tools/ci/rattle.sh verify
+          curl -fsSL "https://releases.bazel.build/$BAZEL_VERSION/release/bazel-$BAZEL_VERSION-linux-x86_64" -o "$RUNNER_TEMP/bazel"
+          echo "$BAZEL_SHA256  $RUNNER_TEMP/bazel" | sha256sum --check --status
+          sudo install -m 0755 "$RUNNER_TEMP/bazel" /usr/local/bin/bazel
+      # The event and the targets are passed as data, never written into a script.
+      - name: Check what `validate` ran on
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/droplet-check/hosted.py --event "$GITHUB_EVENT_PATH"
+      - name: Check what was asked for
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGETS: ${{ inputs.targets }}
+        run: python3 tools/droplet-check/hosted.py --build-missing "$TARGETS"
