@@ -41,6 +41,10 @@ pub struct Version {
     /// that is an unmodified repack, which the scan checks against the archive
     /// and the pin.
     pub patch: Vec<u8>,
+    /// Why this version was yanked, from `yanked_versions` in its
+    /// `metadata.json`; empty if it wasn't. Bazel refuses a yanked version, so
+    /// the page neither recommends one nor links its archive.
+    pub yank: Vec<u8>,
 }
 
 /// A module, as the site presents it: the registry's own facts plus the
@@ -191,13 +195,46 @@ fn mirrored_versions(m: &Mod) -> usize {
     n
 }
 
-/// Whether the newest version is a mirror. This is what the pill on a module
-/// says, since the newest version is the one its row and `bazel_dep` line name.
+/// The version the page speaks for: the newest one that isn't yanked, or the
+/// newest of all if every one is. The list is in order, lowest first.
+fn current(m: &Mod) -> Option<&Version> {
+    let mut found: Option<&Version> = None;
+    for v in m.versions.iter() {
+        if v.yank.len() == 0 {
+            found = Some(v);
+        }
+    }
+    match found {
+        Some(v) => Some(v),
+        None => m.versions.last(),
+    }
+}
+
+/// Whether that version is yanked, which means that all of them are.
+fn all_yanked(m: &Mod) -> bool {
+    match current(m) {
+        Some(v) => v.yank.len() > 0,
+        None => false,
+    }
+}
+
+/// How many versions aren't yanked.
+fn standing(m: &Mod) -> usize {
+    let mut n: usize = 0;
+    for v in m.versions.iter() {
+        if v.yank.len() == 0 {
+            n = n.saturating_add(1);
+        }
+    }
+    n
+}
+
+/// Whether the current version is a mirror. This is what the pill on a module
+/// says, since that version is the one its row and `bazel_dep` line name.
 fn newest_mirrored(m: &Mod) -> bool {
-    if m.versions.len() > 0 {
-        is_mirrored(&m.versions[m.versions.len() - 1])
-    } else {
-        false
+    match current(m) {
+        Some(v) => is_mirrored(v),
+        None => false,
     }
 }
 
@@ -237,12 +274,13 @@ pub fn badges(m: &Mod) -> Vec<u8> {
     out
 }
 
-/// The newest version, which is the last one listed: tools/validate refuses a
-/// list that is not in order, so this needs no comparison.
+/// The current version's number. tools/validate refuses a list that is not in
+/// order, so this needs no comparison of versions.
 fn newest(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
-    if m.versions.len() > 0 {
-        put(&mut out, m.versions[m.versions.len() - 1].version.as_slice());
+    match current(m) {
+        Some(v) => put(&mut out, v.version.as_slice()),
+        None => {}
     }
     out
 }
@@ -336,7 +374,7 @@ fn cap_meaning(c: &[u8]) -> &'static str {
 /// `data-caps` attribute the index page's capability filter reads.
 pub fn cap_list(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
-    match m.versions.last() {
+    match current(m) {
         Some(v) => {
             let mut first: bool = true;
             for c in v.caps.iter() {
@@ -397,9 +435,12 @@ fn index_row(m: &Mod) -> Vec<u8> {
     put(&mut out, escape(m.name.as_slice()).as_slice());
     put(&mut out, "</a>\n      <span class=\"versions\">".as_bytes());
     put(&mut out, escape(newest(m).as_slice()).as_slice());
-    if m.versions.len() > 1 {
+    if all_yanked(m) {
+        put(&mut out, " <span class=\"note\">yanked</span>".as_bytes());
+    }
+    if standing(m) > 1 {
         put(&mut out, " <span class=\"note\">and ".as_bytes());
-        put(&mut out, decimal(m.versions.len().saturating_sub(1)).as_slice());
+        put(&mut out, decimal(standing(m).saturating_sub(1)).as_slice());
         put(&mut out, " earlier</span>".as_bytes());
     }
     put(&mut out, "</span>\n    </div>\n".as_bytes());
@@ -420,6 +461,12 @@ fn index_row(m: &Mod) -> Vec<u8> {
 /// The `bazel_dep` line a reader copies.
 pub fn dep_snippet(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
+    if all_yanked(m) {
+        put(&mut out, "# Every version of ".as_bytes());
+        put(&mut out, escape(m.name.as_slice()).as_slice());
+        put(&mut out, " has been yanked.".as_bytes());
+        return out;
+    }
     put(&mut out, "bazel_dep(name = \"".as_bytes());
     put(&mut out, escape(m.name.as_slice()).as_slice());
     put(&mut out, "\", version = \"".as_bytes());
@@ -440,22 +487,41 @@ pub fn version_rows(m: &Mod) -> Vec<u8> {
     while n > 0 {
         n -= 1;
         let v = &m.versions[n];
-        put(&mut out, "      <tr><td><code>".as_bytes());
+        let yanked = v.yank.len() > 0;
+        if yanked {
+            put(&mut out, "      <tr class=\"yanked\"><td><s><code>".as_bytes());
+        } else {
+            put(&mut out, "      <tr><td><code>".as_bytes());
+        }
         put(&mut out, escape(v.version.as_slice()).as_slice());
         put(&mut out, "</code>".as_bytes());
+        if yanked {
+            put(&mut out, "</s>".as_bytes());
+        }
         if mixed && is_mirrored(v) {
             out.push(b' ');
             pill(&mut out, "mirror".as_bytes(), "mirrored".as_bytes());
         }
-        put(&mut out, "</td><td><a href=\"".as_bytes());
-        put(&mut out, escape(v.url.as_slice()).as_slice());
-        put(&mut out, "\">download</a></td><td class=\"caps\">".as_bytes());
+        if yanked {
+            out.push(b' ');
+            pill(&mut out, "yanked".as_bytes(), "yanked".as_bytes());
+            put(&mut out, "</td><td>&ndash;</td><td class=\"caps\">".as_bytes());
+        } else {
+            put(&mut out, "</td><td><a href=\"".as_bytes());
+            put(&mut out, escape(v.url.as_slice()).as_slice());
+            put(&mut out, "\">download</a></td><td class=\"caps\">".as_bytes());
+        }
         put(&mut out, cap_badges(&v.caps).as_slice());
         put(&mut out, "</td><td class=\"num\">".as_bytes());
         put(&mut out, version_downloads(&m.stats, v.version.as_slice()).as_slice());
         put(&mut out, "</td><td><span class=\"integrity\">".as_bytes());
         put(&mut out, escape(v.integrity.as_slice()).as_slice());
         put(&mut out, "</span></td></tr>\n".as_bytes());
+        if yanked {
+            put(&mut out, "      <tr class=\"yanked-why\"><td colspan=\"5\">Yanked: ".as_bytes());
+            put(&mut out, escape(v.yank.as_slice()).as_slice());
+            put(&mut out, "</td></tr>\n".as_bytes());
+        }
     }
     out
 }

@@ -106,23 +106,40 @@ if [ -n "$MODULES" ]; then
       continue
     fi
 
+    # Ask the registry which versions there are and which were yanked.
+    meta="$REGISTRY/modules/$name/metadata.json"
+    if command -v curl >/dev/null 2>&1; then
+      body=$(curl -fsSL "$meta" 2>/dev/null) || body=""
+    elif command -v wget >/dev/null 2>&1; then
+      body=$(wget -qO- "$meta" 2>/dev/null) || body=""
+    elif [ -z "$version" ]; then
+      die "need curl or wget to look up a version, or name one as $name@<version>"
+    else
+      body=""
+    fi
+    # Without spaces and line breaks, a yanked version is the one written `"V":`.
+    flat=$(printf '%s' "$body" | tr -d ' \n\r\t')
+
     if [ -z "$version" ]; then
-      # Ask the registry for the newest version rather than guessing one.
-      meta="$REGISTRY/modules/$name/metadata.json"
-      if command -v curl >/dev/null 2>&1; then
-        body=$(curl -fsSL "$meta" 2>/dev/null) || body=""
-      elif command -v wget >/dev/null 2>&1; then
-        body=$(wget -qO- "$meta" 2>/dev/null) || body=""
-      else
-        die "need curl or wget to look up a version, or name one as $name@<version>"
-      fi
       [ -n "$body" ] || die "no module named $name in this registry. See $REGISTRY/"
-      # The last entry of the versions array; they are published in order.
-      version=$(printf '%s' "$body" \
-        | tr -d ' \n' \
+      # The versions are in order; the newest one that wasn't yanked is meant.
+      for v in $(printf '%s' "$flat" \
         | sed -n 's/.*"versions":\[\([^]]*\)\].*/\1/p' \
-        | tr ',' '\n' | tr -d '"' | tail -1)
-      [ -n "$version" ] || die "$name has no published versions yet"
+        | tr ',' '\n' | tr -d '"'); do
+        case $flat in
+          *"\"$v\":"*) ;;
+          *) version=$v ;;
+        esac
+      done
+      [ -n "$version" ] || die "$name has no published version that isn't yanked"
+    else
+      case $flat in
+        *"\"$version\":"*)
+          pattern=$(printf '%s' "$version" | sed 's/[.+]/\\&/g')
+          why=$(printf '%s' "$body" | tr '\n' ' ' \
+            | sed -nE "s/.*\"$pattern\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\1/p" | tr -d '[:cntrl:]')
+          die "$name@$version was yanked: ${why:-see $REGISTRY/}" ;;
+      esac
     fi
 
     line="bazel_dep(name = \"$name\", version = \"$version\")"

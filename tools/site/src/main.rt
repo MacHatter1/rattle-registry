@@ -214,10 +214,33 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
                     // Filled from the catalogue below.
                     pin: Vec::new(),
                     patch: Vec::new(),
+                    // Filled from metadata.json below.
+                    yank: Vec::new(),
                 }),
                 None => {}
             }
             v += 1;
+        }
+
+        match read(meta.as_slice()) {
+            Some(tree) => match tree.get("yanked_versions") {
+                Some(yanked) => {
+                    let mut k: usize = 0;
+                    while k < versions.len() {
+                        let vt = text_of(versions[k].version.as_slice());
+                        match yanked.get(vt.as_str()) {
+                            Some(_) => {
+                                let why = member(yanked, vt.as_str());
+                                versions[k].yank = if why.len() > 0 { why } else { owned("no reason given".as_bytes()) };
+                            }
+                            None => {}
+                        }
+                        k += 1;
+                    }
+                }
+                None => {}
+            },
+            None => {}
         }
 
         // The catalogue's description of it, if it has one.
