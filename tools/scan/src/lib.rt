@@ -27,6 +27,7 @@ use std::vec::Vec;
 mod lex;
 pub use lex::{reads_as_compiler, strip_rust, tokens};
 use lex::{Token, is_mark, is_string, string_at};
+mod reach;
 
 use coilson::{Json, read};
 use rattle_crypto::sha256;
@@ -2391,6 +2392,7 @@ struct Root {
 /// `known` is every module in this registry and `bcr` the BCR modules the
 /// allowlist names; a `bazel_dep` on anything else is reported.
 pub fn scan_tar(
+    module: &[u8],
     tar: &[u8],
     prefix: &[u8],
     claim: &Option<Claim>,
@@ -2418,6 +2420,7 @@ pub fn scan_tar(
     let mut partial: usize = 0;
     let mut roots: Vec<Root> = Vec::new();
     let mut unknown: BTreeMap<Vec<u8>, Unknown> = BTreeMap::new();
+    let mut taken = reach::new(module);
     let mut outside: bool = false;
     // A regular file `<prefix>/MIRROR.patch`: the overlay a modified mirror
     // carries as a unified diff.
@@ -2539,6 +2542,9 @@ pub fn scan_tar(
         }
         if is_starlark(rel) {
             let st = strip_hash(data);
+            if shipped(rel) {
+                reach::build_file(&mut taken, rel, st.as_slice());
+            }
             for rule in build_calls(st.as_slice()).iter() {
                 add_id(&mut findings, rule.as_slice(), rs);
                 if rule.starts_with("hatch-".as_bytes()) {
@@ -2575,8 +2581,8 @@ pub fn scan_tar(
                 add(&mut findings, "hatch-ffi", rs);
                 insert(&mut hatches, "hatch-ffi".as_bytes());
             }
+            let toks = tokens(data);
             if is_rust(rel) {
-                let toks = tokens(data);
                 if other_path_attr(&toks) {
                     add(&mut findings, "path-attr", rs);
                 }
@@ -2584,7 +2590,11 @@ pub fn scan_tar(
                     add(&mut findings, "include-macro", rs);
                 }
             }
-            if shipped(rel) {
+            let names = reach::source_taken(rel, &toks);
+            if !shipped(rel) {
+                reach::hold(&mut taken, rel, names, f.caps, f.unconfined, f.partial);
+            } else {
+                reach::take_from(&mut taken, names);
                 caps = union(caps, f.caps);
                 unconfined = unconfined.saturating_add(f.unconfined);
                 partial = partial.saturating_add(f.partial);
@@ -2602,6 +2612,10 @@ pub fn scan_tar(
             }
         }
     }
+    let more = reach::extra(&taken);
+    caps = union(caps, more.caps);
+    unconfined = unconfined.saturating_add(more.unconfined);
+    partial = partial.saturating_add(more.partial);
     for label in cap_labels(caps).iter() {
         add_id(&mut findings, cat("cap-".as_bytes(), label.as_slice()).as_slice(), &[]);
     }
@@ -2869,6 +2883,7 @@ pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize, releases_
 
 /// Gunzip and scan, or the finding that says why not.
 pub fn scan_artifact(
+    module: &[u8],
     archive_gz: &[u8],
     prefix: &[u8],
     claim: &Option<Claim>,
@@ -2879,7 +2894,7 @@ pub fn scan_artifact(
         return failed("artifact-not-gzip");
     }
     match gunzip(archive_gz) {
-        Ok(tar) => scan_tar(tar.as_slice(), prefix, claim, known, bcr),
+        Ok(tar) => scan_tar(module, tar.as_slice(), prefix, claim, known, bcr),
         Err(_) => failed("artifact-not-gzip"),
     }
 }

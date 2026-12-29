@@ -183,9 +183,12 @@ This is a heuristic, and a determined author can get past it. In particular:
 * It reads imports and attributes, not behaviour. `use std as s; s::fs` is
   caught only through `io`/`#[unconfined]`; code reached through a dependency is
   attributed to the dependency, not to the module that calls it.
-* Capabilities are summarised for **shipped** code: files under `tests/`,
+* Capabilities are summarised for **shipped** code. Files under `tests/`,
   `test/`, `testdata/`, `examples/` and `benches/` are scanned for every other
-  rule but do not count towards a version's capabilities.
+  rule, and count towards a version's capabilities where shipped code takes from
+  them: by a `mod` or a path attribute outside `#[cfg(test)]`, by a label in a
+  `BUILD` file, or as the root of a library that is named. This is read from the
+  text, so a label that Starlark puts together is not followed.
 * `.bazelrc` in a dependency has no effect on a consumer's build, and Bazel
   ignores overrides in a non-root module; both are still reported, because
   someone will build the module on its own.

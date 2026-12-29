@@ -380,6 +380,20 @@ pub fn is_string(toks: &Vec<Token>, k: usize, what: &str) -> bool {
     }
 }
 
+/// The text of token `k`, if it is a word or a mark.
+pub fn word_at(toks: &Vec<Token>, k: usize) -> Option<&[u8]> {
+    match toks.get(k) {
+        Some(t) => {
+            if t.string {
+                None
+            } else {
+                Some(t.text.as_slice())
+            }
+        }
+        None => None,
+    }
+}
+
 /// The text of token `k`, if it is a string.
 pub fn string_at(toks: &Vec<Token>, k: usize) -> Option<&[u8]> {
     match toks.get(k) {

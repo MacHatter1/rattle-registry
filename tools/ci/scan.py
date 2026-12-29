@@ -1375,6 +1375,120 @@ def expand_std_groups(sq):
     return sq + bytes(extra), over
 
 
+# `#[cfg(test)]`, as tokens: what follows it is in no build but a test's.
+CFG_TEST = ((False, b"#"), (False, b"["), (False, b"cfg"), (False, b"("), (False, b"test"), (False, b")"), (False, b"]"))
+
+
+def cfg_test(toks, start, end):
+    return tuple(toks[start:end + 1]) == CFG_TEST
+
+
+def joined(folder, path):
+    """`path` from `folder`, with `.` and `..` worked out."""
+    out = []
+    for seg in (folder + b"/" + path).split(b"/"):
+        if seg == b"..":
+            if out:
+                out.pop()
+        elif seg not in (b"", b"."):
+            out.append(seg)
+    return b"/".join(out)
+
+
+def source_reaches(rel, toks):
+    """(files, folders) that a source file's `mod` lines and path attributes
+    name. A `mod` under `#[cfg(test)]` is in no build but a test's."""
+    files, folders = [], []
+    here = dirname(rel)
+    # A crate root or `mod.rs` has its modules beside it, any other file below
+    # a folder of its own name.
+    beside = joined(here, basename(rel).rsplit(b".", 1)[0])
+    test_only = False
+    depth = start = 0
+    for i, token in enumerate(toks):
+        if token == (False, b"path") and token_at(toks, i + 1) == (False, b"="):
+            string, name = token_at(toks, i + 2)
+            if string:
+                files += [joined(here, name), joined(beside, name)]
+        if token == (False, b"mod") and not (test_only and not depth):
+            string, name = token_at(toks, i + 1)
+            after = token_at(toks, i + 2)
+            if not string and name:
+                if after == (False, b";"):
+                    files += [joined(place, name) + end for place in (here, beside)
+                              for end in (b".rs", b".rt", b"/mod.rs", b"/mod.rt")]
+                elif after == (False, b"{"):
+                    folders += [joined(here, name), joined(beside, name)]
+        if depth:
+            if token == (False, b"["):
+                depth += 1
+            elif token == (False, b"]"):
+                depth -= 1
+                if not depth and cfg_test(toks, start, i):
+                    test_only = True
+        elif token == (False, b"#") and token_at(toks, i + 1) == (False, b"["):
+            pass
+        elif token == (False, b"[") and i and toks[i - 1] == (False, b"#"):
+            depth, start = 1, i - 1
+        elif token != (False, b"pub"):
+            test_only = False
+    return files, folders
+
+
+def build_calls(sq):
+    """Squeezed Starlark cut after each `)` that closes a top-level call."""
+    out = []
+    start = depth = quote = i = 0
+    while i < len(sq):
+        c = sq[i]
+        if quote:
+            if c == 92:
+                i += 1
+            elif c == quote:
+                quote = 0
+        elif c in (34, 39):
+            quote = c
+        elif c == 40:
+            depth += 1
+        elif c == 41 and depth:
+            depth -= 1
+            if not depth:
+                out.append(sq[start:i + 1])
+                start = i + 1
+        i += 1
+    out.append(sq[start:])
+    return out
+
+
+def quoted_strings(sq):
+    out = []
+    quote = start = i = 0
+    while i < len(sq):
+        c = sq[i]
+        if quote:
+            if c == 92:
+                i += 1
+            elif c == quote:
+                out.append(sq[start:i])
+                quote = 0
+        elif c in (34, 39):
+            quote, start = c, i + 1
+        i += 1
+    return out
+
+
+def call_value(call, key):
+    """The string after `key="` in a squeezed call, or nothing."""
+    needle = key + b'="'
+    at = call.find(needle)
+    while at >= 0:
+        if not is_ident(call[at - 1] if at > 0 else 32):
+            end = call.find(b'"', at + len(needle))
+            return call[at + len(needle):end] if end >= 0 else b""
+        at = call.find(needle, at + 1)
+    return b""
+
+
 def capabilities(rel, data):
     caps = set()
     if is_rust(rel):
@@ -1553,6 +1667,88 @@ def holds_code(rel, data):
     return other_path_attr(toks) or includes_other(toks)
 
 
+# A file in more folders than this counts whatever takes it.
+DEEPEST = 32
+
+
+class Reach:
+    """What shipped code takes from the folders that `shipped` leaves out, and
+    the capabilities of what is in them, held back until that is known."""
+
+    def __init__(self, module):
+        self.files = []
+        self.folders = []
+        self.held = []  # (path, (files, folders), capabilities, unconfined, partial)
+        self.targets = []  # (library target, its root)
+        self.named = {module.encode()}  # targets that a label names
+
+    def build(self, rel, stripped):
+        here = dirname(rel)
+        for call in build_calls(squeeze(stripped)):
+            head = call[:call.find(b"(") + 1]
+            if head.endswith(b"test("):
+                continue
+            if head.endswith(b"library("):
+                self.targets.append((call_value(call, b"name"), joined(here, call_value(call, b"root"))))
+            for text in quoted_strings(call):
+                self.label(here, text)
+
+    def label(self, here, text):
+        if text.endswith((b"__pkg__", b"__subpackages__")):
+            return  # who may see a target, not what it takes
+        if text.startswith((b"//", b"@//", b"@@//")):
+            package, colon, name = text.lstrip(b"@/").partition(b":")
+        elif text.startswith(b":"):
+            package, colon, name = here, b":", text[1:]
+        else:
+            return
+        if colon:
+            self.named.add(name)
+            self.files.append(joined(package, name))
+        # A whole package only when its path is one that `shipped` leaves out.
+        if not shipped(joined(package, b"BUILD")) and not name.endswith((b".rs", b".rt")):
+            self.folders.append(joined(package, b""))
+
+    def reached(self):
+        """The held files that shipped code takes, and what those take in turn."""
+        by_path, by_folder = {}, {}
+        order, seen = [], set()
+
+        def take(i):
+            if i not in seen:
+                seen.add(i)
+                order.append(i)
+
+        for i, held in enumerate(self.held):
+            path = held[0]
+            by_path.setdefault(path, []).append(i)
+            slashes = [k for k, c in enumerate(path) if c == 47]
+            for k in slashes[:DEEPEST]:
+                if k:
+                    by_folder.setdefault(path[:k], []).append(i)
+            if len(slashes) > DEEPEST:
+                take(i)
+
+        def take_listed(index, key):
+            for i in index.pop(key, ()):
+                take(i)
+
+        for f in self.files:
+            take_listed(by_path, f)
+        for name, root in self.targets:
+            if name in self.named:
+                take_listed(by_path, root)
+        for d in self.folders:
+            take_listed(by_folder, d)
+        for i in order:  # grows as it is read
+            files, folders = self.held[i][1]
+            for f in files:
+                take_listed(by_path, f)
+            for d in folders:
+                take_listed(by_folder, d)
+        return [self.held[i] for i in order]
+
+
 def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     members, problems = walk(tar)
     pre = prefix.encode()
@@ -1565,6 +1761,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     if not readers_agree(tar, members):
         v.findings.add("tar-reader-disagree")
     lib_roots = []
+    reach = Reach(v.module)
     unknown = []
     outside = False
     patch_file = False  # a regular file <prefix>/MIRROR.patch
@@ -1652,6 +1849,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 v.findings.add(ident(rule, rs))
                 if rule.startswith("hatch-"):
                     v.hatches.add(rule)
+            if shipped(rel):
+                reach.build(rel, st)
             for dep in bazel_deps(sq):
                 d = dep.decode("utf-8", "surrogateescape")
                 if d != "rattle" and d not in known_modules and d not in bcr:
@@ -1689,7 +1888,12 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                     v.findings.add(ident("path-attr", rs))
                 if includes_other(toks):
                     v.findings.add(ident("include-macro", rs))
-            if shipped(rel):
+            taken = source_reaches(rel, tokens(data))
+            if not shipped(rel):
+                reach.held.append((rel, taken, caps, unc, par))
+            else:
+                reach.files += taken[0]
+                reach.folders += taken[1]
                 v.caps.update(caps)
                 v.unconfined += unc
                 v.partial += par
@@ -1699,6 +1903,10 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                     if is_rust(rel):
                         mark = "none"
                     lib_roots.append((rs, mark))
+    for _, _, caps, unc, par in reach.reached():
+        v.caps.update(caps)
+        v.unconfined += unc
+        v.partial += par
     # Two files can have one name, or one outside the prefix the name of one
     # inside. One finding could speak for both then, so there are no sets.
     v.sets = {} if twice or outside else binary_sets(unknown)

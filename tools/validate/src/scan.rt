@@ -161,6 +161,7 @@ pub fn run(
         let scan = match read_or_empty(job.path.as_str()) {
             Some(bytes) => {
                 let mut s = scan_artifact(
+                    job.module.as_bytes(),
                     bytes.as_slice(),
                     job.prefix.as_bytes(),
                     &claim,
