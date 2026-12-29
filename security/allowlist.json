@@ -1116,6 +1116,12 @@
       "reason": "build.rs only: Cargo's build script reads src/{html_tables,tokenizer,tree,tree_tables}.rt with std::fs::read_to_string and writes the same text without contract lines to OUT_DIR. Bazel never runs it; the library does no IO. Disclosed in catalog caveats."
     },
     {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "hidden-source:1bc867c6434ae6a8ac493e606044b349c48e5f3677c8756bb9a719bb72b4aafa:README.md",
+      "reason": "Documentation, not source: a Markdown file, and the scan finds no path attribute in the archive's .rs files that names another file. Read in full: prose, tables and usage examples. The scan counts it for the words 'no `unsafe`'. This entry covers these bytes of this file only."
+    },
+    {
       "module": "rattle-geo",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",
@@ -3696,6 +3702,24 @@
       "reason": "Differential test harness: extern \"C\" declarations of Berkeley SoftFloat functions (built by tests/softfloat.sh), called with unsafe. Test code only. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "hidden-source:d21faa4f4859d43ba5ccca13b83265c67650ca55212b8e84a7192dd0773c4c10:README.md",
+      "reason": "Documentation, not source: a Markdown file, and the scan finds no path attribute in the archive's .rs files that names another file. Read in full: prose, tables and usage examples. The scan counts it for an example that begins `#![dialect(Rust)]`. This entry covers these bytes of this file only."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "hidden-source:fbd29d44937ade31907eb0d48998deef89ceb1bd263fead0fc79c54c40d6a271:README.ja.md",
+      "reason": "Documentation, not source: a Markdown file, and the scan finds no path attribute in the archive's .rs files that names another file. Read in full: prose, tables and usage examples. The scan counts it for an example that begins `#![dialect(Rust)]`. This entry covers these bytes of this file only."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "hidden-source:896d40cd76659ca906f931b6d1c2994c121a9b1efcebe54ab51ddc0408cb9061:docs/Rattle.md",
+      "reason": "Documentation, not source: a Markdown file, and the scan finds no path attribute in the archive's .rs files that names another file. Read in full: prose, tables and usage examples. The scan counts it for an `#[unconfined]` example program. This entry covers these bytes of this file only."
+    },
+    {
       "module": "stateright_rattle",
       "version": "0.0.0-20261222",
       "finding": "provenance-differs:MODULE.bazel",
@@ -3808,6 +3832,12 @@
       "version": "0.0.0-20261220",
       "finding": "binary-set:bdea5388926d2c8f71a7de5e8f8b91350e81af2749bb2bcd460ab2da42f696e8:tests/data",
       "reason": "31 files of Zstandard frames that upstream's tools/make_fixtures.py makes with libzstd from generated text, zeros and noise (9 to 71,123 bytes; tests/data/MANIFEST). All unpacked on 2026-12-26: no program in them. They are the inputs of the decoder's own tests."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "hidden-source:f13b83f2275bc813d76cc49ed32feda7ace2b1b9b5409610ee25d6bfc7488f2c:README.md",
+      "reason": "Documentation, not source: a Markdown file, and the scan finds no path attribute in the archive's .rs files that names another file. Read in full: prose, tables and usage examples. The scan counts it for the words 'no `unsafe`'. This entry covers these bytes of this file only."
     },
     {
       "module": "rattle_sha256",

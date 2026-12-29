@@ -1,0 +1,7 @@
+error: no macro named `include` is in scope
+ --> probe.rs:6:5
+  |
+6 |     include!("probe.txt");
+  |     ^^^^^^^^^^^^^^^^^^^^^
+
+found 1 error

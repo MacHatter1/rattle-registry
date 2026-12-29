@@ -1187,8 +1187,9 @@ fn utf8_len(lead: u8) -> usize
 
 /// Rattle or Rust source with `//` and nested `/* */` comments removed, and the
 /// contents of string and char literals removed. A literal survives as `""` or
-/// `''`, so text inside one cannot look like code.
-pub fn strip_rust(text: &[u8]) -> Vec<u8> {
+/// `''`, so text inside one cannot look like code. With `keep`, what a string
+/// holds stays in it.
+pub fn strip_rust(text: &[u8], keep: bool) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let mut mode: u8 = CODE;
     let mut depth: usize = 0;
@@ -1208,7 +1209,10 @@ pub fn strip_rust(text: &[u8]) -> Vec<u8> {
                 depth = 1;
                 adv = 2;
             } else if c == 34 {
-                push_all(&mut out, "\"\"".as_bytes());
+                out.push(34);
+                if !keep {
+                    out.push(34);
+                }
                 mode = STR;
             } else if c == 114
                 && (d == 34 || d == 35)
@@ -1254,7 +1258,13 @@ pub fn strip_rust(text: &[u8]) -> Vec<u8> {
                 out.push(10);
             }
         } else if mode == STR {
+            if keep {
+                out.push(c);
+            }
             if c == 92 {
+                if keep {
+                    out.push(d);
+                }
                 adv = 2;
             } else if c == 34 {
                 mode = CODE;
@@ -1263,7 +1273,10 @@ pub fn strip_rust(text: &[u8]) -> Vec<u8> {
             if c == 35 {
                 hashes = hashes.saturating_add(1);
             } else if c == 34 {
-                push_all(&mut out, "\"\"".as_bytes());
+                out.push(34);
+                if !keep {
+                    out.push(34);
+                }
                 mode = RAW;
             } else {
                 // `r#ident`, a raw identifier: back to code at this byte.
@@ -1271,6 +1284,9 @@ pub fn strip_rust(text: &[u8]) -> Vec<u8> {
                 mode = CODE;
             }
         } else if mode == RAW {
+            if keep {
+                out.push(c);
+            }
             if c == 34 {
                 if hashes == 0 {
                     mode = CODE;
@@ -1280,6 +1296,9 @@ pub fn strip_rust(text: &[u8]) -> Vec<u8> {
                 }
             }
         } else if mode == RAWCLOSE {
+            if keep {
+                out.push(c);
+            }
             if c == 35 {
                 seen = seen.saturating_add(1);
                 if seen >= hashes {
@@ -2211,7 +2230,7 @@ pub const MARK_DERIVES: u8 = 2;
 pub const MARK_NEVER_PANICS: u8 = 3;
 
 pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
-    let stripped = strip_rust(data);
+    let stripped = strip_rust(data, false);
     let st = stripped.as_slice();
     let expanded = expand_std_groups(squeeze(st).as_slice());
     let c = expanded.text.as_slice();
@@ -2259,6 +2278,173 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
         mark: mark,
         groups_large: expanded.over,
     }
+}
+
+/// Is `value`, what follows `path=`, a plain string that ends in `.rs` or `.rt`?
+pub fn names_source(value: &[u8]) -> bool {
+    let mut i: usize = 0;
+    if at(value, 0) == 114 {
+        i = 1;
+        'hashes: while i < value.len() && at(value, i) == 35 {
+            i += 1;
+        }
+    }
+    if at(value, i) != 34 {
+        return false;
+    }
+    let from = i.saturating_add(1);
+    match find_from(value, "\"".as_bytes(), from) {
+        None => false,
+        Some(end) => {
+            let name = sub(value, from, end);
+            !contains(name, "\\".as_bytes()) && (ends(name, ".rs") || ends(name, ".rt"))
+        }
+    }
+}
+
+/// Does an attribute name a module's file with anything but a plain `.rs` or `.rt`?
+pub fn other_path_attr(data: &[u8]) -> bool {
+    let kept = strip_rust(data, true);
+    let squeezed = squeeze(kept.as_slice());
+    let sq = squeezed.as_slice();
+    let mut found: bool = false;
+    // Whether a `cfg_attr(` came after the last `#`.
+    let mut conditional: bool = false;
+    let mut i: usize = 0;
+    'scan: while i < sq.len() {
+        let rest = rest_of(sq, i);
+        if at(sq, i) == 35 {
+            conditional = false;
+        }
+        if rest.starts_with("cfg_attr(".as_bytes()) {
+            conditional = true;
+        }
+        if rest.starts_with("path=".as_bytes()) {
+            let prev = if i == 0 { 32 } else { at(sq, i - 1) };
+            if (prev == 91 || (prev == 44 && conditional)) && !names_source(rest_of(sq, i.saturating_add(5))) {
+                found = true;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// An `include!` of anything but a `.rs` or `.rt` file, by name or out of the
+/// folder a Cargo build script writes to.
+pub fn includes_other(data: &[u8]) -> bool {
+    // A string that only mentions the macro is not a call.
+    let blanked = squeeze(strip_rust(data, false).as_slice());
+    if !contains(blanked.as_slice(), "include!".as_bytes()) {
+        return false;
+    }
+    let squeezed = squeeze(strip_rust(data, true).as_slice());
+    let sq = squeezed.as_slice();
+    let mut found: bool = false;
+    let mut i: usize = 0;
+    'scan: while i < sq.len() {
+        if rest_of(sq, i).starts_with("include!".as_bytes()) {
+            let prev = if i == 0 { 32 } else { at(sq, i - 1) };
+            if !is_ident(prev) {
+                let j = i.saturating_add(8);
+                let open = at(sq, j);
+                let generated = "concat!(env!(\"OUT_DIR\"),".as_bytes();
+                let mut from = j.saturating_add(1);
+                if rest_of(sq, from).starts_with(generated) {
+                    from = from.saturating_add(generated.len());
+                }
+                if (open != 40 && open != 91 && open != 123) || !names_source(rest_of(sq, from)) {
+                    found = true;
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// A `.bazelrc` that reads a file which is not itself named as one.
+pub fn imports_other(stripped: &[u8]) -> bool {
+    let mut found: bool = false;
+    let mut word: Vec<u8> = Vec::new();
+    let mut nth: usize = 0;
+    let mut import: bool = false;
+    let mut i: usize = 0;
+    'bytes: while i <= stripped.len() && i < usize::MAX {
+        let c = if i < stripped.len() { at(stripped, i) } else { 10 };
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            if word.len() > 0 {
+                if nth == 0 {
+                    import = same(word.as_slice(), "import".as_bytes())
+                        || same(word.as_slice(), "try-import".as_bytes());
+                } else if nth == 1 && import && !names_bazelrc(word.as_slice()) {
+                    found = true;
+                }
+                nth = nth.saturating_add(1);
+                word = Vec::new();
+            }
+            if c == 10 {
+                nth = 0;
+                import = false;
+            }
+        } else {
+            word.push(c);
+        }
+        i += 1;
+    }
+    found
+}
+
+fn names_bazelrc(word: &[u8]) -> bool {
+    let mut end: usize = word.len();
+    'quotes: while end > 0 && (at(word, end - 1) == 34 || at(word, end - 1) == 39) {
+        end -= 1;
+    }
+    ends(lower(sub(word, 0, end)).as_slice(), "bazelrc")
+}
+
+/// The folders that hold source, in lower case, and whether any of it is a
+/// `.rs` file.
+fn source_folders(members: &Vec<Member>, prefix: &[u8]) -> (Vec<Vec<u8>>, bool) {
+    let mut folders: Vec<Vec<u8>> = Vec::new();
+    let mut has_rs: bool = false;
+    for m in members.iter() {
+        let name = m.name.as_slice();
+        if (m.kind == 0 || m.kind == 48 || m.kind == 55) && under(prefix, name) {
+            let rel = rest_of(name, prefix.len().saturating_add(1));
+            if is_source(rel) {
+                insert(&mut folders, lower(dirname(rel)).as_slice());
+                if is_rust(rel) {
+                    has_rs = true;
+                }
+            }
+        }
+    }
+    (folders, has_rs)
+}
+
+/// Is `rel` in one of `folders`, or below one?
+fn below_source(rel: &[u8], folders: &Vec<Vec<u8>>) -> bool {
+    let low = lower(dirname(rel));
+    let d = low.as_slice();
+    let mut found: bool = member(folders, "".as_bytes()) || member(folders, d);
+    let mut i: usize = 0;
+    'folders: while i < d.len() {
+        if at(d, i) == 47 && member(folders, sub(d, 0, i)) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Would anything here count if the compiler read this file as source?
+fn holds_code(rel: &[u8], data: &[u8]) -> bool {
+    let f = source_facts(rel, data);
+    let c = f.caps;
+    c.dialect || c.unsafe_ || c.fs || c.net || c.process || c.env || c.os || c.io || f.ffi
+        || f.unconfined > 0 || f.partial > 0 || f.groups_large || other_path_attr(data)
+        || includes_other(data)
 }
 
 /// Is any of `words` a whole word of `text`?
@@ -2375,6 +2561,7 @@ pub fn scan_tar(
     // A regular file `<prefix>/MIRROR.patch`: the overlay a modified mirror
     // carries as a unified diff.
     let mut patch_file: bool = false;
+    let (folders, has_rs) = source_folders(&w.members, prefix);
     // Report a non-ASCII prefix once, independently of each relative path.
     if !ascii(prefix) {
         add(&mut findings, "tar-name-non-ascii", cat(prefix, "/".as_bytes()).as_slice());
@@ -2441,6 +2628,14 @@ pub fn scan_tar(
         if data.len() > LARGE_FILE {
             add(&mut findings, "file-large", rs);
         }
+        // Beside `.rs` files, every other file is read as source too. One that
+        // holds code is for a reader to judge, and the finding pins its bytes.
+        if has_rs && under(prefix, name) && !is_source(rel) && below_source(rel, &folders)
+            && holds_code(rel, data)
+        {
+            let pinned = cat(cat(hex_digest(data).as_slice(), ":".as_bytes()).as_slice(), rs);
+            add(&mut findings, "hidden-source", pinned.as_slice());
+        }
         if is_binary(rel, data) {
             add(&mut findings, "binary", rs);
             // A build file may start with `MZ = 1`, so code is read all the same.
@@ -2494,6 +2689,9 @@ pub fn scan_tar(
             for f in bazelrc_flags(strip_hash(data).as_slice()).iter() {
                 add_id(&mut findings, f.as_slice(), rs);
             }
+            if imports_other(strip_hash(data).as_slice()) {
+                add(&mut findings, "bazelrc-import", rs);
+            }
         }
         if is_antt(rel) {
             if antt_axiom(strip_antt(data).as_slice()) {
@@ -2509,6 +2707,14 @@ pub fn scan_tar(
             if f.ffi {
                 add(&mut findings, "hatch-ffi", rs);
                 insert(&mut hatches, "hatch-ffi".as_bytes());
+            }
+            if is_rust(rel) {
+                if other_path_attr(data) {
+                    add(&mut findings, "path-attr", rs);
+                }
+                if includes_other(data) {
+                    add(&mut findings, "include-macro", rs);
+                }
             }
             if shipped(rel) {
                 caps = union(caps, f.caps);

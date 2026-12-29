@@ -1,4 +1,5 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//tests:defs.bzl", "errors_test")
 
 # The malicious-code scan's rules, verdicts and capability diff, as pure
 # #![total] functions. No IO: the shell is //tools/validate (`--scan`).
@@ -14,4 +15,11 @@ rattle_library(
         "//tools/check:registry_check",
     ],
     visibility = ["//visibility:public"],
+)
+
+# Turns red when the compiler's answer to `include!` changes.
+errors_test(
+    name = "no_include_macro_test",
+    src = "testdata/no_include/probe.rs",
+    expected = "testdata/no_include/probe.err",
 )

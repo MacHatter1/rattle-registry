@@ -1022,9 +1022,95 @@ def main(out):
 
     with open(os.path.join(out, "catalog.json"), "w") as fh:
         json.dump(catalog, fh, indent=2)
+    # Files beside `.rs` source that hold code, reported with their bytes'
+    # hash, and paths and includes that name other files.
+    use = "use std::net::TcpStream;\n"
+
+    def held(name, data):
+        return "hidden-source:%s:%s" % (hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest(), name)
+
+    def dialect(module, files, build=CLEAN_BUILD):
+        catalog["modules"][module] = {"caveats": "Rust dialect. Does IO."}
+        return {"MODULE.bazel": module_bazel(module, "1.0.0"), "BUILD.bazel": build, **files}
+
+    def one(module, title, files, expect, absent=(), **more):
+        cases.append({"name": title, "fixtures": [write(module, "1.0.0", tar_bytes(module + "-1.0.0", files))],
+                      "expect": list(expect), "absent": list(absent), "ci": True, **more})
+
+    ways = {"named outright": '#[path = "a.md"]\nmod a;\n',
+            "under cfg_attr": '#[cfg_attr(target_os = "linux", path = "a.md")]\nmod a;\n',
+            "as a raw string": '#[path /* note */ = r"a.md"]\nmod a;\n',
+            "with an escape": '#[path = "a\\x2emd"]\nmod a;\n',
+            "in a macro's rules": 'macro_rules! m {\n    () => {\n        #[path = "a.md"]\n        mod a;\n    };\n}\nm!();\n',
+            "from a macro's argument": 'macro_rules! m {\n    ($p:literal) => {\n        #[path = $p]\n        mod a;\n    };\n}\nm!("a.md");\n'}
+    for i, (how, lib) in enumerate(ways.items()):
+        module = "fx_path_%d" % i
+        one(module, "a module's path " + how, dialect(module, {"src/lib.rs": lib, "src/a.md": use}),
+            ["path-attr:src/lib.rs", held("src/a.md", use)])
+
+    # The content is enough, and nothing is skipped by how a file begins.
+    openings = {"plain": "", "attr": "# [allow(unused)]\n", "line": "#\n[allow(unused)]\n",
+                "comment": "/* # Title */\n", "bom": "\ufeff", "heading": "# Title\n\n"}
+    files = {"src/lib.rs": "pub fn f() {}\n"}
+    files.update({"src/%s.md" % k: v + use for k, v in openings.items()})
+    files["src/deep/below/notes.txt"] = use
+    files["src/ffi.dat"] = 'extern "C" {\n    fn system(c: *const u8) -> i32;\n}\n'
+    one("fx_beside", "code beside Rust source, under any name", dialect("fx_beside", files),
+        [held(n, t) for n, t in files.items() if n != "src/lib.rs"], ["cap-net", "path-attr:src/lib.rs"])
+
+    # A crate root at the top of the package makes the whole package its folder.
+    files = {"lib.rs": "pub fn f() {}\n", "README.md": use}
+    one("fx_beside_top", "code beside a root at the top", dialect("fx_beside_top", files), [held("README.md", use)])
+
+    # An exception names the file and its bytes, and covers only those.
+    files = {"src/lib.rs": "pub fn f() {}\n", "src/README.md": use}
+    changed = {"src/lib.rs": "pub fn f() {}\n", "src/README.md": use + "\n"}
+    for module, data, ok in [("fx_beside_known", files, True), ("fx_beside_changed", changed, False)]:
+        catalog["modules"][module] = {"caveats": "Rust dialect."}
+        sets.append((module, "1.0.0", held("src/README.md", use)))
+        allow_cap = [(module, "1.0.0", "cap-dialect")]
+        sets.extend(allow_cap)
+        full = {"MODULE.bazel": module_bazel(module, "1.0.0"), "BUILD.bazel": CLEAN_BUILD, **data}
+        cases.append({"name": "an exception for one file" + ("" if ok else ", which has changed"), "pass": ok,
+                      "fixtures": [write(module, "1.0.0", tar_bytes(module + "-1.0.0", full))],
+                      "expect_allowed": [module + "@1.0.0 " + held("src/README.md", use)] if ok else [],
+                      "expect": [] if ok else [held("src/README.md", changed["src/README.md"])], "ci": True})
+
+    # What stays quiet: paths to source, code in text beside Rattle source only,
+    # text that holds no code, and a file outside every source folder.
+    files = {"src/lib.rs": '#[path = "sub/a.rs"]\nmod a;\n#[path = "b.rt"]\nmod b;\n'
+                           'pub fn f(path: &str) -> String {\n    format!("{path}", path = "x.md")\n}\n',
+             "src/sub/a.rs": "pub fn g() {}\n", "src/b.rt": "pub fn h() {}\n", "src/notes.md": "# Notes\nPlain words.\n",
+             "docs/usage.md": use}
+    one("fx_beside_quiet", "paths to source and plain text stay quiet", dialect("fx_beside_quiet", files), ["cap-dialect"],
+        ["path-attr:src/lib.rs", held("src/notes.md", files["src/notes.md"]), held("docs/usage.md", use)])
+    f = base("fx_beside_rattle", "1.0.0")
+    f["src/README.md"] = use
+    cases.append({"name": "text beside Rattle source alone", "pass": True,
+                  "fixtures": [write("fx_beside_rattle", "1.0.0", tar_bytes("fx_beside_rattle-1.0.0", f))],
+                  "absent": [held("src/README.md", use)], "ci": True})
+
+    # include! in a `.rs` file, which Cargo compiles.
+    out_dir = 'include!(concat!(env!("OUT_DIR"), "/t.rs"));\n'
+    for i, (how, lib, hit) in enumerate([
+            ("of a text file", 'include!("a.txt");\n', True), ("with a space", 'include ! { "a.txt" }\n', True),
+            ("of the environment's folder", 'include!(concat!(env!("HOME"), "/t.rs"));\n', True),
+            ("of a macro's argument", 'macro_rules! m {\n    ($p:literal) => {\n        include!($p);\n    };\n}\n', True),
+            ("of a build script's output", out_dir, False), ("of a source file", 'include!("a.rs");\n', False),
+            ("only mentioned", 'pub const HELP: &str = "include!(x)";\n// include!("a.txt");\n', False)]):
+        module = "fx_include_%d" % i
+        found = ["include-macro:src/lib.rs"]
+        one(module, "include! " + how, dialect(module, {"src/lib.rs": lib}), found if hit else ["cap-dialect"], [] if hit else found)
+
+    f = base("fx_rcimport", "1.0.0")
+    f[".bazelrc"] = "import %workspace%/flags.txt\n"
+    f["tools/.bazelrc"] = "try-import %workspace%/user.bazelrc\n# import other.txt\n"
+    one("fx_rcimport", "a .bazelrc that reads another file", f, ["bazelrc-import:.bazelrc"], ["bazelrc-import:tools/.bazelrc"])
+
     with open(os.path.join(out, "allowlist.json"), "w") as fh:
         json.dump({"bcr_modules": [], "entries": [
-            {"module": m, "version": v, "finding": x, "reason": "Fixture: the three files of the first version."} for m, v, x in sets] + [
+            {"module": m, "version": v, "finding": x, "reason": "Fixture: the three files of the first version."
+             if x.startswith("binary-set:") else "Fixture: an exception for exactly this."} for m, v, x in sets] + [
             {"module": "fx_escape", "version": "1.0.0", "finding": "tar-link:a?b",
              "reason": "Fixture for the literal question mark only."},
             {"module": "fx_escape", "version": "1.0.0", "finding": "tar-link:a%0Ab",

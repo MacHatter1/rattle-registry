@@ -607,9 +607,10 @@ def utf8_len(lead):
     return 1
 
 
-def strip_rust(text):
+def strip_rust(text, keep=False):
     """Remove // and nested /* */ comments, and the contents of string and
-    char literals, one byte at a time. A literal survives as "" or ''."""
+    char literals, one byte at a time. A literal survives as "" or ''.
+    With `keep`, what a string holds stays in it."""
     out = bytearray()
     mode = CODE
     depth = hashes = seen = 0
@@ -628,7 +629,7 @@ def strip_rust(text):
                 depth = 1
                 adv = 2
             elif c == 34:
-                out += b'""'
+                out += b'"' if keep else b'""'
                 mode = STR
             elif c == 114 and (d == 34 or d == 35) and (
                     i == 0 or not is_ident(at(text, i - 1)) or at(text, i - 1) == 98):
@@ -666,7 +667,11 @@ def strip_rust(text):
             elif c == 10:
                 out.append(10)
         elif mode == STR:
+            if keep:
+                out.append(c)
             if c == 92:
+                if keep:
+                    out.append(d)
                 adv = 2
             elif c == 34:
                 mode = CODE
@@ -674,12 +679,14 @@ def strip_rust(text):
             if c == 35:
                 hashes += 1
             elif c == 34:
-                out += b'""'
+                out += b'"' if keep else b'""'
                 mode = RAW
             else:
                 out.append(c)
                 mode = CODE
         elif mode == RAW:
+            if keep:
+                out.append(c)
             if c == 34:
                 if hashes == 0:
                     mode = CODE
@@ -687,6 +694,8 @@ def strip_rust(text):
                     mode = RAWCLOSE
                     seen = 0
         elif mode == RAWCLOSE:
+            if keep:
+                out.append(c)
             if c == 35:
                 seen += 1
                 if seen >= hashes:
@@ -1274,6 +1283,100 @@ class Version:
         self.partial = 0
 
 
+def names_source(value):
+    """Is `value`, what follows `path=`, a plain string that ends in `.rs` or `.rt`?"""
+    i = 0
+    if value[:1] == b"r":
+        i = 1
+        while value[i:i + 1] == b"#":
+            i += 1
+    if value[i:i + 1] != b'"':
+        return False
+    end = value.find(b'"', i + 1)
+    if end < 0:
+        return False
+    name = value[i + 1:end]
+    return b"\\" not in name and (name.endswith(b".rs") or name.endswith(b".rt"))
+
+
+def other_path_attr(data):
+    """Does an attribute name a module's file with anything but a plain `.rs` or `.rt`?"""
+    sq = squeeze(strip_rust(data, True))
+    i = sq.find(b"path=")
+    while i >= 0:
+        prev = sq[i - 1:i]
+        attribute = prev == b"["
+        if prev == b",":
+            start = sq.rfind(b"#", 0, i)
+            attribute = start >= 0 and b"cfg_attr(" in sq[start:i]
+        if attribute and not names_source(sq[i + 5:]):
+            return True
+        i = sq.find(b"path=", i + 1)
+    return False
+
+
+def includes_other(data):
+    """An `include!` of anything but a `.rs` or `.rt` file, by name or out of
+    the folder a Cargo build script writes to."""
+    # A string that only mentions the macro is not a call.
+    if b"include!" not in squeeze(strip_rust(data)):
+        return False
+    sq = squeeze(strip_rust(data, True))
+    i = sq.find(b"include!")
+    while i >= 0:
+        if i == 0 or not is_ident(sq[i - 1]):
+            rest = sq[i + 8:]
+            arg = rest[1:]
+            generated = b'concat!(env!("OUT_DIR"),'
+            if arg.startswith(generated):
+                arg = arg[len(generated):]
+            if rest[:1] not in (b"(", b"[", b"{") or not names_source(arg):
+                return True
+        i = sq.find(b"include!", i + 1)
+    return False
+
+
+def imports_other(stripped):
+    """A `.bazelrc` that reads a file which is not itself named as one."""
+    for line in stripped.split(b"\n"):
+        words_ = [w for w in line.replace(b"\t", b" ").replace(b"\r", b" ").split(b" ") if w]
+        if len(words_) > 1 and words_[0] in (b"import", b"try-import"):
+            if not folded(words_[1].rstrip(b'"\'')).endswith(b"bazelrc"):
+                return True
+    return False
+
+
+def source_folders(members, pre):
+    """The folders that hold source, in lower case, and whether any of it is a `.rs` file."""
+    folders = set()
+    has_rs = False
+    for m in members:
+        name = m["name"]
+        if m["kind"] not in (0, ord("0"), ord("7")) or not under(pre, name):
+            continue
+        rel = name[len(pre) + 1:]
+        if is_source(rel):
+            folders.add(folded(dirname(rel)))
+            has_rs = has_rs or is_rust(rel)
+    return folders, has_rs
+
+
+def below_source(rel, folders):
+    d = folded(dirname(rel))
+    while True:
+        if d in folders:
+            return True
+        if not d:
+            return False
+        d = dirname(d)
+
+
+def holds_code(rel, data):
+    """Would anything here count if the compiler read this file as source?"""
+    caps, hatches, unc, par, groups_large = capabilities(rel, data)
+    return bool(caps or hatches or unc or par or groups_large) or other_path_attr(data) or includes_other(data)
+
+
 def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     members, problems = walk(tar)
     pre = prefix.encode()
@@ -1289,6 +1392,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     unknown = []
     outside = False
     patch_file = False  # a regular file <prefix>/MIRROR.patch
+    folders, has_rs = source_folders(members, pre)
     if any(c >= 128 for c in pre):
         v.findings.add(ident("tar-name-non-ascii", prefix + "/"))
     for m in members:
@@ -1337,6 +1441,11 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add(ident("tar-exec-nonscript", rs))
         if len(data) > LARGE_FILE:
             v.findings.add(ident("file-large", rs))
+        # Beside `.rs` files, every other file is read as source too. One that
+        # holds code is for a reader to judge, and the finding pins its bytes.
+        if (has_rs and under(pre, name) and not is_source(rel) and below_source(rel, folders)
+                and holds_code(rel, data)):
+            v.findings.add(ident("hidden-source", hashlib.sha256(data).hexdigest() + ":" + rs))
         if binary_kind(rel, data):
             v.findings.add(ident("binary", rs))
             # A build file may start with `MZ = 1`, so code is read all the same.
@@ -1379,6 +1488,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         if is_bazelrc(rel):
             for f in bazelrc_findings(strip_hash_comments(data)):
                 v.findings.add(ident(f, rs))
+            if imports_other(strip_hash_comments(data)):
+                v.findings.add(ident("bazelrc-import", rs))
         if is_antt(rel):
             st = strip_antt(data)
             ws = words(st.replace(b".", b" "))
@@ -1392,6 +1503,11 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             for h in hatches:
                 v.findings.add(ident(h, rs))
                 v.hatches.add(h)
+            if is_rust(rel):
+                if other_path_attr(data):
+                    v.findings.add(ident("path-attr", rs))
+                if includes_other(data):
+                    v.findings.add(ident("include-macro", rs))
             if shipped(rel):
                 v.caps.update(caps)
                 v.unconfined += unc

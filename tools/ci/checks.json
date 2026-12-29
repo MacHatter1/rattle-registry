@@ -312,6 +312,7 @@
     "artifact-missing",
     "artifact-not-gzip",
     "bazelrc-flag:",
+    "bazelrc-import",
     "bazelrc-registry",
     "binary",
     "binary-set:",
@@ -352,9 +353,12 @@
     "hatch-logic",
     "hatch-proved-false",
     "hatch-unproved",
+    "hidden-source:",
+    "include-macro",
     "minified",
     "new-cap-",
     "new-hatch-",
+    "path-attr",
     "provenance-differs",
     "provenance-empty",
     "provenance-extra",
@@ -425,6 +429,7 @@
     }
   ],
   "not_checks": [
+    "try-import",
     "  FAIL ",
     "  FAIL allowlist: ",
     "  ok   ",
