@@ -854,6 +854,8 @@ def strip_hash_comments(text):
                 else:
                     mode = STR
                     out.append(c)
+            elif c == 92 and (d == 10 or (d == 13 and e == 10)):
+                out.append(32)  # outside a string, it joins the line to the next
             else:
                 out.append(c)
         elif mode == LINE:

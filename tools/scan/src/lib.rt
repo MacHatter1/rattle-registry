@@ -1215,6 +1215,9 @@ pub fn strip_hash(text: &[u8]) -> Vec<u8> {
                     mode = STR;
                     out.push(c);
                 }
+            } else if c == 92 && (d == 10 || (d == 13 && e == 10)) {
+                // Outside a string, it joins the line to the next.
+                out.push(32);
             } else {
                 out.push(c);
             }

@@ -945,13 +945,20 @@ def main(out):
     f["split.bzl"] = ('def _impl(ctx):\n    ctx.actions\n        .run(executable = "x")\n    ctx.\n        run_shell(command = "x")\n'
                       '    ctx.execute  # a comment\n        (["x"])\n    ctx\n        .download("u", "p")\n\n'
                       'T = U\nrepository_rule  # a comment\n(implementation = _impl)\n')
+    f["MODULE.bazel"] += 'bazel_dep\\\n(name = "over_two_lines", version = "1.0")\n'
+    f["joined.bzl"] = ('genrule\\\n(name = "g")\ndef _impl(ctx):\n    ctx.actions\\\n    .run(executable = "x")\n'
+                       '    ctx.\\\n    execute(["x"])\n\nrattle_library(name = "l", cc_deps\\\n= [":c"], proved =\\\nFalse)\n')
+    f["crlf.bzl"] = 'genrule\\\r\n(name = "g")\n'
     cases.append({"name": "names in several layouts",
                   "fixtures": [write("fx_layout", "1.0.0", tar_bytes("fx_layout-1.0.0", f))],
                   "expect": ["build-extension-use:MODULE.bazel", "build-register-toolchains:MODULE.bazel",
                              "build-dep-external:after_a_line", "build-genrule:BUILD.bazel", "build-cc-deps:BUILD.bazel",
                              "hatch-proved-false:BUILD.bazel", "hatch-unproved:defs.bzl", "hatch-logic:defs.bzl",
                              "hatch-axioms:defs.bzl", "build-actions-run:split.bzl", "build-run-shell:split.bzl",
-                             "build-execute:split.bzl", "build-download:split.bzl", "build-repository-rule:split.bzl"],
+                             "build-execute:split.bzl", "build-download:split.bzl", "build-repository-rule:split.bzl",
+                             "build-dep-external:over_two_lines", "build-genrule:joined.bzl", "build-actions-run:joined.bzl",
+                             "build-execute:joined.bzl", "build-cc-deps:joined.bzl", "hatch-proved-false:joined.bzl",
+                             "build-genrule:crlf.bzl"],
                   "ci": True})
 
     # 8d. An artifact that is not there, and one that is not gzip.
