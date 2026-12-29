@@ -2,8 +2,8 @@
 # anybody. It writes nothing to the repository: the rows are the run's artifacts, and `site/proofs.json` changes by an
 # ordinary pull request.
 #
-# The `prove` jobs build third-party code. They have reading rights alone, no token and no secret, one machine for one
-# version, and they save no cache. The compiler and the standard library's proofs are made by jobs that see none of it.
+# The `prove` jobs build third-party code. They have reading rights alone and no secret, one machine for one version,
+# they save no cache, and the build runs as a user of its own. The compiler and the standard library's proofs are made by jobs that see none of it.
 name: proofs
 
 on:
@@ -127,14 +127,26 @@ jobs:
           curl -fsSL "https://releases.bazel.build/$BAZEL_VERSION/release/bazel-$BAZEL_VERSION-linux-x86_64" -o "$RUNNER_TEMP/bazel"
           echo "$BAZEL_SHA256  $RUNNER_TEMP/bazel" | sha256sum --check --status
           sudo install -m 0755 "$RUNNER_TEMP/bazel" /usr/local/bin/bazel
+      # The build reads third-party files. It runs as a user without sudo, which can neither reach this job's
+      # processes and tokens nor change the checkout, and nothing of that user is left running afterwards.
       - name: Build it with proofs on
         env:
           SPEC: ${{ matrix.spec }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python3 tools/proofs/proofs.py run "$SPEC" --root "$GITHUB_WORKSPACE" --toolchain "$RUNNER_TEMP/rattle/rattle" \
-              --work "$RUNNER_TEMP/proof" --disk-cache "$RUNNER_TEMP/library-cache" \
+          sudo useradd --create-home builder
+          mkdir /tmp/proof && chmod 755 /tmp/proof
+          cp -a "$GITHUB_WORKSPACE" /tmp/proof/registry
+          cp -a "$RUNNER_TEMP/rattle/rattle" /tmp/proof/toolchain
+          cp -a "$RUNNER_TEMP/library-cache" /tmp/proof/cache
+          chmod -R a+rX /tmp/proof
+          sudo chown -R builder /tmp/proof/cache
+          python3 tools/proofs/proofs.py run "$SPEC" --root /tmp/proof/registry --toolchain /tmp/proof/toolchain \
+              --work /tmp/proof/work --disk-cache /tmp/proof/cache --build-user builder \
               --out "$RUNNER_TEMP/row.json" --run-url "$RUN_URL"
+      - name: Stop whatever the build left running
+        if: always()
+        run: sudo pkill -KILL -u builder || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: row-${{ strategy.job-index }}

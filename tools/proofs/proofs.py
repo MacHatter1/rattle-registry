@@ -102,11 +102,12 @@ def fetch(url):
 
 
 def claims(archive):
-    """(contract clauses, crate marks) in the archive's source. Comments are left out, tests are not told apart."""
+    """(contract clauses, crate marks) in the archive's Rattle files. Rust-dialect files carry none.
+    Comments are left out; tests are not told apart."""
     contracts, marks = 0, set()
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
         for member in tar:
-            if not (member.isfile() and member.name.endswith((".rt", ".rs")) and member.size < MAX_ARCHIVE):
+            if not (member.isfile() and member.name.endswith(".rt") and member.size < MAX_ARCHIVE):
                 continue
             text = b"\n".join(line.split(b"//")[0] for line in tar.extractfile(member).read().split(b"\n"))
             contracts += len(CONTRACT.findall(text))
@@ -114,7 +115,7 @@ def claims(archive):
     return contracts, sorted(marks)
 
 
-def project(work, root, toolchain, name, version, disk_cache=None):
+def project(work, root, toolchain, name, version, disk_cache=None, user=None):
     """A project that depends on the one version, through this checkout as its registry."""
     os.makedirs(work)
     with open(os.path.join(work, "MODULE.bazel"), "w") as f:
@@ -128,11 +129,17 @@ def project(work, root, toolchain, name, version, disk_cache=None):
         if disk_cache:
             f.write("build --disk_cache=%s\n" % os.path.abspath(disk_cache))
     open(os.path.join(work, "BUILD.bazel"), "w").close()
+    if user:
+        # Bazel writes its lock file and links here. The folder is for this one build.
+        os.chmod(work, 0o777)
+        os.chmod(os.path.join(work, "MODULE.bazel"), 0o666)
 
 
-def bazel(work, *words, timeout=BUILD_TIME):
+def bazel(work, *words, timeout=BUILD_TIME, user=None):
+    # The build handles third-party files, so the workflow runs it as a user with no rights over this one.
+    command = (["sudo", "-n", "-H", "-u", user, "--"] if user else []) + ["bazel", *words]
     try:
-        p = subprocess.run(["bazel", *words], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        p = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     except subprocess.TimeoutExpired:
         return None, "", "no end after %d minutes" % (timeout // 60)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
@@ -141,11 +148,15 @@ def bazel(work, *words, timeout=BUILD_TIME):
 def targets_query(name, unproved=False):
     """The libraries and programs of the version, without the hand-run ones (tests and editing helpers)."""
     kinds = 'kind("^(_library|_binary) rule$", @%s//...)' % name
-    query = "let all = %s in $all except attr(tags, '\\bmanual\\b', $all)" % kinds
-    return "attr(proved, 0, %s)" % query if unproved else query
+    hand_run = "attr(tags, '\\\\bmanual\\\\b', $all)"
+    built = "($all except %s)" % hand_run
+    if unproved:
+        # `proves_on_build = False` leaves the proofs to a test or a theorem that this run doesn't build.
+        built = "attr(proved, 0, {0}) + attr(proves_on_build, 0, {0})".format(built)
+    return "let all = %s in %s" % (kinds, built)
 
 
-def run(spec, root, toolchain, work, disk_cache=None):
+def run(spec, root, toolchain, work, disk_cache=None, user=None):
     name, _, version = spec.partition("@")
     if not (NAME.match(name) and VERSION.match(version)):
         raise ValueError("not a NAME@VERSION: %r" % spec)
@@ -161,14 +172,16 @@ def run(spec, root, toolchain, work, disk_cache=None):
     out["contracts"], out["marks"] = claims(archive)
 
     shutil.rmtree(work, ignore_errors=True)
-    project(work, root, toolchain, name, version, disk_cache)
-    code, said, errors = bazel(work, "query", targets_query(name), timeout=600)
+    project(work, root, toolchain, name, version, disk_cache, user)
+    code, said, errors = bazel(work, "query", targets_query(name), timeout=600, user=user)
     targets = said.split() if code == 0 else []
     if code == 0 and targets:
-        unproved_code, unproved, _ = bazel(work, "query", targets_query(name, unproved=True), timeout=600)
+        unproved_code, unproved, _ = bazel(work, "query", targets_query(name, unproved=True), timeout=600,
+                                        user=user)
         out["targets"] = len(targets)
         out["unproved_targets"] = len(unproved.split()) if unproved_code == 0 else None
-        code, _, errors = bazel(work, "build", "--color=no", "--curses=no", "--keep_going", "--", *targets)
+        code, _, errors = bazel(work, "build", "--color=no", "--curses=no", "--keep_going", "--", *targets,
+                                 user=user)
     if code != 0 or not targets:
         out["result"] = "failed"
         out["log"] = "\n".join(errors.rstrip().split("\n")[-40:]) if errors else "no library or program found"
@@ -219,6 +232,7 @@ def main(argv):
         r.add_argument(flag, required=True)
     r.add_argument("--disk-cache")
     r.add_argument("--run-url")
+    r.add_argument("--build-user", help="run Bazel as this user, through sudo")
     m = sub.add_parser("merge")
     m.add_argument("--into", default="site/proofs.json")
     m.add_argument("--from", dest="folder", required=True)
@@ -228,7 +242,7 @@ def main(argv):
         results = read_json(os.path.join(a.root, a.results), {})
         print(json.dumps(plan(a.root, results, min(a.limit, 250), a.only.split(), a.all)))
     elif a.command == "run":
-        row = run(a.spec, a.root, a.toolchain, a.work, a.disk_cache)
+        row = run(a.spec, a.root, a.toolchain, a.work, a.disk_cache, a.build_user)
         row["run"] = a.run_url
         with open(a.out, "w") as f:
             json.dump(row, f, indent=1, sort_keys=True)

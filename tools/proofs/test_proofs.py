@@ -54,6 +54,9 @@ class Claims(unittest.TestCase):
             info = tarfile.TarInfo("x-1/src/lib.rt")
             info.size = len(source)
             tar.addfile(info, io.BytesIO(source))
+            other = tarfile.TarInfo("x-1/src/lib.rs")
+            other.size = len(source)
+            tar.addfile(other, io.BytesIO(source))
         self.assertEqual(proofs.claims(out.getvalue()), (2, ["total"]))
 
 
@@ -72,6 +75,14 @@ class Project(unittest.TestCase):
         for spec in ('a")\nx@1', "a@1\n", "../a@1", "a@", "@1"):
             with self.assertRaises(ValueError, msg=spec):
                 proofs.run(spec, "/nowhere", "/t", "/w")
+
+
+class Query(unittest.TestCase):
+    def test_hand_run_targets_are_left_out_and_unproved_ones_counted(self):
+        built = proofs.targets_query("a")
+        self.assertIn("@a//...", built)
+        self.assertIn(r"attr(tags, '\bmanual\b', $all)", built)
+        self.assertIn("attr(proves_on_build, 0, ($all except", proofs.targets_query("a", unproved=True))
 
 
 class Merge(unittest.TestCase):
