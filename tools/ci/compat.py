@@ -127,7 +127,11 @@ def _string(t, i):
     raise JsonError("unterminated")
 
 
-def _value(t, i, depth, unique_root=False):
+class Pairs(list):
+    """An object as (name, value) pairs, every one in its place, as coilson holds it."""
+
+
+def _value(t, i, depth, unique_root=False, pairs=False):
     i = _skip(t, i)
     if t.startswith(b"null", i):
         return None, i + 4
@@ -146,7 +150,7 @@ def _value(t, i, depth, unique_root=False):
             return items, j + 1
         i += 1
         while True:
-            v, i = _value(t, i, depth - 1)
+            v, i = _value(t, i, depth - 1, pairs=pairs)
             items.append(v)
             i = _skip(t, i)
             if i < len(t) and t[i] == 44:
@@ -159,6 +163,8 @@ def _value(t, i, depth, unique_root=False):
         if depth == 0:
             raise JsonError("depth")
         obj = {}  # a repeated name keeps its first place and its last value, as in tools/check
+        if pairs:
+            obj = Pairs()
         j = _skip(t, i + 1)
         if j < len(t) and t[j] == 125:
             return obj, j + 1
@@ -171,10 +177,13 @@ def _value(t, i, depth, unique_root=False):
             i = _skip(t, i)
             if i >= len(t) or t[i] != 58:
                 raise JsonError("colon")
-            v, i = _value(t, i + 1, depth - 1)
+            v, i = _value(t, i + 1, depth - 1, pairs=pairs)
             if unique_root and name in obj:
                 raise JsonError("repeated member")
-            obj[name] = v
+            if pairs:
+                obj.append((name, v))
+            else:
+                obj[name] = v
             i = _skip(t, i)
             if i < len(t) and t[i] == 44:
                 i += 1
@@ -185,11 +194,11 @@ def _value(t, i, depth, unique_root=False):
     return _number(t, i)
 
 
-def json_read(data, *, unique_root=False):
+def json_read(data, *, unique_root=False, pairs=False):
     """coilson::read: the document, or JsonError where coilson gives None."""
     data = bytes(data)
     try:
-        v, i = _value(data, 0, MAX_DEPTH, unique_root)
+        v, i = _value(data, 0, MAX_DEPTH, unique_root, pairs)
     except RecursionError:
         raise JsonError("depth")
     if _skip(data, i) != len(data):
@@ -197,9 +206,9 @@ def json_read(data, *, unique_root=False):
     return v
 
 
-def json_or_none(data, *, unique_root=False):
+def json_or_none(data, *, unique_root=False, pairs=False):
     try:
-        return json_read(data, unique_root=unique_root)
+        return json_read(data, unique_root=unique_root, pairs=pairs)
     except JsonError:
         return None
 

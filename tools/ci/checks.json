@@ -293,6 +293,12 @@
       "rattle_message": "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment"
     },
     {
+      "id": "yank-shape",
+      "checks": "yanked_versions in metadata.json, if present, is one object that gives listed versions, each once, a reason with ten letters or digits or more",
+      "fixture": "tools/check/testdata:yank-shape",
+      "rattle_message": "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters or digits or more"
+    },
+    {
       "id": "scan-rules",
       "checks": "every artifact passes every scan rule below, or the finding is allowlisted",
       "fixture": "tools/check/testdata:scan-rules"

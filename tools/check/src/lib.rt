@@ -75,6 +75,62 @@ fn member_text(tree: &Json, name: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Is `yanked_versions` in a `metadata.json` absent, or one object that gives
+/// listed versions, each once, a reason in words?
+///
+/// Bazel reads this member by itself and is strict about it: one value that it
+/// can't read can cost a module all of its yanks, and it only warns.
+pub fn yanks_are_plain(metadata: &[u8], versions: &Vec<Vec<u8>>) -> bool {
+    let tree = match read(metadata) {
+        Some(t) => t,
+        None => return true,
+    };
+    let mut plain: bool = true;
+    let mut members_seen: usize = 0;
+    match &tree {
+        Json::Object(members) => {
+            for m in members.iter() {
+                if constant_time_eq(m.0.as_str().as_bytes(), "yanked_versions".as_bytes()) {
+                    members_seen = members_seen.saturating_add(1);
+                    match &m.1 {
+                        Json::Object(yanks) => {
+                            let mut seen: Vec<Vec<u8>> = Vec::new();
+                            for y in yanks.iter() {
+                                let key = y.0.as_str().as_bytes();
+                                if !listed(versions, key) || listed(&seen, key) {
+                                    plain = false;
+                                }
+                                seen.push(key.to_vec());
+                                match &y.1 {
+                                    Json::String(why) => {
+                                        if letters_and_digits(why.as_str().as_bytes()) < 10 {
+                                            plain = false;
+                                        }
+                                    }
+                                    _ => plain = false,
+                                }
+                            }
+                        }
+                        _ => plain = false,
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    plain && members_seen <= 1
+}
+
+fn letters_and_digits(text: &[u8]) -> usize {
+    let mut n: usize = 0;
+    for &c in text.iter() {
+        if (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') || (c >= b'0' && c <= b'9') {
+            n = n.saturating_add(1);
+        }
+    }
+    n
+}
+
 /// Parse a `source.json`.
 ///
 /// `strip_prefix` is optional in the Bazel registry format — an archive with no
