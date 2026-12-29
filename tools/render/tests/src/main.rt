@@ -411,7 +411,7 @@ fn yank_cases(r: &mut Run) {
     r.check(same(dep_snippet(&m).as_slice(), "bazel_dep(name = \"fx_yanked\", version = \"0.1.0\")"), "the newest version that stands is recommended");
     let rows = version_rows(&m);
     r.check(has(rows.as_slice(), "<tr class=\"yanked\"><td><s><code>0.2.0</code></s> <span class=\"pill yanked\">yanked</span></td><td>&ndash;</td>"), "its row is struck out, with no download link");
-    r.check(has(rows.as_slice(), "<td colspan=\"5\">Yanked: Leaks &lt;everything&gt;.</td>"), "and says why, escaped");
+    r.check(has(rows.as_slice(), "<td colspan=\"5\">Yanked: Leaks &lt;everything&gt;.<br>"), "and says why, escaped");
     r.eq(count(rows.as_slice(), ">download</a>"), 1, "one link, for the version that stands");
 
     r.check(has(rows.as_slice(), "<code>bazel mod deps --lockfile_mode=refresh</code>"), "its notice says how a lockfile learns of it");
