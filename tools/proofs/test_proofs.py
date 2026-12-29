@@ -171,20 +171,27 @@ class Targets(unittest.TestCase):
 
 
 class BazelAnswers(unittest.TestCase):
-    def node(self, key, deps=(), extensions=()):
+    def node(self, key, deps=()):
         return {"key": key, "name": key.split("@")[0], "version": key.split("@")[1] if "@" in key else "",
-                "dependencies": list(deps), "extensionUsages": [{"key": e} for e in extensions]}
+                "dependencies": list(deps)}
 
     def test_the_graph_names_listed_dependencies_and_what_else_could_run(self):
-        cc = self.node("rules_cc@1.0", extensions=["//:of_rules_cc"])
-        rattle = self.node("rattle@_", [cc])
-        dep = self.node("dep@1.2", extensions=["//:dep_ext"])
-        module = self.node("a@_", [dep, self.node("outside@3.0"), {"key": "rattle@_", "name": "rattle"},
-                                   {"key": "rules_cc@1.0", "name": "rules_cc"}], ["//:x.bzl repo"])
-        deps, runs = proofs.graph_answers(self.node("<root>", [module, rattle]), "a", {"a", "dep", "other"})
+        rattle = self.node("rattle@_", [self.node("rules_cc@1.0")])
+        dep = self.node("dep@1.2")
+        module = self.node("a@1.0", [dep, self.node("outside@3.0"), self.node("other@2.0"),
+                                     {"key": "rattle@_", "name": "rattle"}, {"key": "rules_cc@1.0", "name": "rules_cc"}])
+        with tempfile.TemporaryDirectory() as root:
+            for spec, text in (("a/1.0", 'u = use_repo_rule\nu("//:x.bzl", "repo")(name = "x")'),
+                               ("dep/1.2", "renamed = use_extension"), ("other/1.0", ""), ("rules_cc/1.0", "")):
+                os.makedirs(os.path.join(root, "modules", spec))
+                with open(os.path.join(root, "modules", spec, "MODULE.bazel"), "w") as f:
+                    f.write(text)
+            deps, runs = proofs.graph_answers(self.node("<root>", [module, rattle]), "a", proofs.registry_modules(root))
         self.assertEqual(deps, {"dep": "1.2"})
-        self.assertEqual(runs, ["a uses an extension: //:x.bzl repo", "dep uses an extension: //:dep_ext",
-                                "depends on outside, which is not in this registry"])
+        self.assertEqual(runs, ["a@1.0: MODULE.bazel uses an extension or a repository rule",
+                                "dep@1.2: MODULE.bazel uses an extension or a repository rule",
+                                "depends on other@2.0, which is not in this registry",
+                                "depends on outside@3.0, which is not in this registry"])
 
     def test_the_rules_say_what_is_taken_for_granted_however_it_is_spelled(self):
         def line(name, cls="_library", stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), **values):
@@ -201,10 +208,16 @@ class BazelAnswers(unittest.TestCase):
             line("@a//:own", "_library", ("/b/external/a+/defs.bzl:1:1: <toplevel>",)),
             line("@a//:alias", "alias", ("/b/external/a+/defs.bzl:1:1: <toplevel>",)),
             line("@a//:logic", "rattle_logic", ("/b/external/rattle+/bazel/proofs.bzl:9:1: <toplevel>",)),
-            line("@a//:plain.tests", unproved=["tests"], axioms=["x.y"])],
-            {"@a//:plain", "@a//:odd", "@@dep+//:part"})
-        self.assertEqual(takes, {"a": {"hatch-axioms", "hatch-logic"}, "dep": {"hatch-unproved"}})
-        self.assertEqual(runs, {"a": {"the rule genrule", "the rule _library", "the rule alias"}})
+            line("@a//:plain.tests", unproved=["tests"], axioms=["x.y"]),
+            # A `select` leaves `logic` without a value; a foreign program's axioms are on a rule no user's build needs.
+            line("@@two+//:picked", logic=None), line("@@three+//:prog", "_conditional_binary", axioms=["p::*"]),
+            line("@@four+//a b:x", "filegroup", ()), line("@@five+//:x(1)", "filegroup", ())],
+            {"@a//:plain", "@a//:odd", "@@dep+//:part", "@@two+//:picked"})
+        self.assertEqual(takes, {"a": {"hatch-axioms", "hatch-logic"}, "dep": {"hatch-unproved"},
+                                 "two": {"hatch-logic"}, "three": {"hatch-axioms"}})
+        self.assertEqual(runs, {"a": {"the rule genrule", "the rule _library", "the rule alias"},
+                                "four": {"an unusual package or target name"},
+                                "five": {"an unusual package or target name"}})
 
 
 class Network(unittest.TestCase):

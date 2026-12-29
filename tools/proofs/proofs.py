@@ -19,6 +19,7 @@ them, a build that failed as not building with our compiler.
 import argparse
 import base64
 import datetime
+import glob
 import hashlib
 import io
 import json
@@ -242,9 +243,9 @@ def built_targets(lines):
     return [t for t in out if t[0] in reached]
 
 
-def project(work, root, toolchain, name, version, disk_cache=None, local=None):
+def project(work, root, toolchain, name, version, disk_cache=None, local=None, beside=None):
     """A project that depends on the one version, through this checkout as its registry (or on the folder `local`).
-    Returns its Bazel settings file. Project and settings are ours, and the build's user can only read them."""
+    `beside` has more folders, by module name, that stand for dependencies of it. Returns its Bazel settings file. Project and settings are ours, and the build's user can only read them."""
     os.makedirs(work)
     with open(os.path.join(work, "MODULE.bazel"), "w") as f:
         f.write('module(name = "proof_consumer")\n\n')
@@ -253,6 +254,9 @@ def project(work, root, toolchain, name, version, disk_cache=None, local=None):
                     % (name, name, json.dumps(os.path.abspath(local))))
         else:
             f.write('bazel_dep(name = "%s", version = "%s")\n\n' % (name, version))
+        for other, folder in (beside or {}).items():
+            f.write('local_path_override(\n    module_name = "%s",\n    path = %s,\n)\n\n'
+                    % (other, json.dumps(os.path.abspath(folder))))
         f.write('bazel_dep(name = "rattle")\nlocal_path_override(\n    module_name = "rattle",\n    path = %s,\n)\n'
                 % json.dumps(os.path.abspath(toolchain)))
     open(os.path.join(work, "BUILD.bazel"), "w").close()
@@ -298,20 +302,27 @@ INERT = {"filegroup", "alias", "config_setting", "constraint_setting", "constrai
 # A rule of Rattle's own, in whichever of its files, and the logic its targets are checked in unless they say another.
 RATTLE_BZL = re.compile(RATTLE_RULES.pattern.replace("rules\\.bzl", "[^:]+\\.bzl"))
 DEFAULT_LOGIC = ("@rattle//bazel:checked_logic", "@@rattle+//bazel:checked_logic")
+# A package or target name of the plain kind. Bazel allows many more characters; a person looks at those.
+PLAIN_NAME = re.compile(r"[A-Za-z0-9_./+=,@~-]*")
 
 
-def graph_answers(graph, name, listed):
+def registry_modules(root):
+    """{(module, version): the MODULE.bazel that Bazel takes for it from this registry}."""
+    found = glob.glob(os.path.join(glob.escape(root), "modules", "*", "*", "MODULE.bazel"))
+    return {tuple(path.split(os.sep)[-3:-1]): path for path in found}
+
+
+def graph_answers(graph, name, ours):
     """(listed dependencies as {name: version}, what could run) from Bazel's resolved module graph of a project that
-    depends on the module `name` and on rattle. What rattle brings by itself is not the module's doing."""
+    depends on the module `name` and on rattle. What rattle brings by itself is not the module's doing. `ours` is as
+    `registry_modules` gives it: a name alone doesn't say that Bazel took the version from this registry."""
     nodes = {}
 
     def walk(node):
-        seen = nodes.setdefault(node["key"], {"name": node["name"], "version": node.get("version", ""),
-                                              "deps": set(), "extensions": set()})
+        seen = nodes.setdefault(node["key"], {"name": node["name"], "version": node.get("version", ""), "deps": set()})
         for below in node.get("dependencies", []) + node.get("indirectDependencies", []) + node.get("cycles", []):
             seen["deps"].add(below["key"])
             walk(below)
-        seen["extensions"].update(u["key"] for u in node.get("extensionUsages", []))
 
     walk(graph)
     brought, todo = set(), [k for k, n in nodes.items() if n["name"] == "rattle"]
@@ -324,12 +335,17 @@ def graph_answers(graph, name, listed):
     for key, node in sorted(nodes.items()):
         if key in brought or key == graph["key"]:
             continue
+        at = (node["name"], node["version"])
+        if at not in ours:
+            runs.append("depends on %s@%s, which is not in this registry" % at)
+            continue
         if node["name"] != name:
-            if node["name"] in listed:
-                deps[node["name"]] = node["version"]
-            else:
-                runs.append("depends on %s, which is not in this registry" % node["name"])
-        runs.extend("%s uses an extension: %s" % (node["name"], u) for u in sorted(node["extensions"]))
+            deps[node["name"]] = node["version"]
+        # Bazel's graph leaves out an extension that nothing is taken from, though its code can run. A MODULE.bazel
+        # loads nothing, so it can't use one without writing one of these names, under whatever name it calls it then.
+        with open(ours[at], "rb") as f:
+            if re.search(rb"use_extension|use_repo_rule", f.read()):
+                runs.append("%s@%s: MODULE.bazel uses an extension or a repository rule" % at)
     return deps, runs
 
 
@@ -344,18 +360,24 @@ def rule_answers(lines, built):
             continue
         rule = item["rule"]
         repo = re.match(r"@@?([^/+]*)", rule["name"]).group(1)
+        package, _, target = rule["name"].partition("//")[2].partition(":")
+        if not (PLAIN_NAME.fullmatch(package) and PLAIN_NAME.fullmatch(target)):
+            runs.setdefault(repo, set()).add("an unusual package or target name")
         stack = rule.get("definitionStack", [])
         if not (len(stack) == 1 and RATTLE_BZL.match(stack[0])):
             if stack or rule["ruleClass"] not in INERT:
                 runs.setdefault(repo, set()).add("the rule %s" % rule["ruleClass"])
             continue
-        if rule["name"] not in built:  # A test build leaves test modules unproved, which is nothing a user takes on.
+        # A test build leaves test modules unproved, which is nothing a user takes on. A program that calls foreign code
+        # has its foreign `axioms` on the rule that makes its verdict, and nowhere else.
+        if rule["name"] not in built and rule["ruleClass"] != "_conditional_binary":
             continue
         attributes = {a["name"]: a for a in rule.get("attribute", [])}
         found = takes.setdefault(repo, set())
         if attributes.get("axioms", {}).get("stringListValue"):
             found.add("hatch-axioms")
-        if attributes.get("logic", {}).get("stringValue") not in (None, "") + DEFAULT_LOGIC:
+        # A `logic` that a `select` picks comes without a value, so only the default itself counts as the default.
+        if "logic" in attributes and attributes["logic"].get("stringValue") not in DEFAULT_LOGIC:
             found.add("hatch-logic")
         if attributes.get("unproved", {}).get("stringListValue"):
             found.add("hatch-unproved")
@@ -403,7 +425,7 @@ def close_network(work, settings, user):
     print("network: %s still reaches its Bazel server (process %s) on the loopback" % (user, pid), flush=True)
 
 
-def measure(work, settings, name, user=None, listed=(), found=None):
+def measure(work, settings, name, user=None, ours=(), found=None):
     """(targets, exit code, errors) of the module `name` as the project in `work` sees it. `found` is filled with what
     Bazel itself says the version takes for granted and could run: `assumptions`, `dependency_assumptions` and `runs`.
     All of that is asked before anything of the module's is built."""
@@ -411,11 +433,11 @@ def measure(work, settings, name, user=None, listed=(), found=None):
     code, _, errors = bazel(work, settings, "build", "--nobuild", "@rattle//library/std", user=user)
     if code != 0:
         raise RuntimeError("the toolchain doesn't load here:\n" + tail(errors, 20))
-    code, said, errors = bazel(work, settings, "mod", "graph", "--output=json", "--extension_info=usages",
+    code, said, errors = bazel(work, settings, "mod", "graph", "--output=json",
                                timeout=600, user=user)
     if code != 0:
         return [], code, errors
-    deps, runs = graph_answers(json.loads(said), name, listed)
+    deps, runs = graph_answers(json.loads(said), name, ours)
     everywhere = " + ".join(["@%s//..." % name] + ["@@%s+//..." % d for d in sorted(deps)])
     code, said, errors = bazel(work, settings, "query", "--output=streamed_jsonproto", "--proto:definition_stack",
                                "--proto:instantiation_stack", 'kind(" rule$", %s)' % everywhere, timeout=600, user=user)
@@ -461,8 +483,7 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     shutil.rmtree(work, ignore_errors=True)
     settings = project(work, root, toolchain, name, version, disk_cache)
     found = {}
-    listed = set(os.listdir(os.path.join(root, "modules")))
-    targets, code, errors = measure(work, settings, name, user, listed, found)
+    targets, code, errors = measure(work, settings, name, user, registry_modules(root), found)
     # The allowlist says what the scan read in the text; Bazel says what is so. A row gets both, so it only gets stricter.
     out["assumptions"] = sorted(set(out["assumptions"]) | found.get("assumptions", set()))
     for spec, more in found.get("dependency_assumptions", {}).items():
@@ -498,7 +519,18 @@ _CONTRACT = "pub fn same(x: u32) -> u32\n    ensures { result ≡ x }\n{\n    %s
 # leaves a module with a false contract out of its proof, and a rule
 # of its own under the name that Rattle gives its libraries; and a module whose contract does not hold.
 SELFTEST = {
-    "good/MODULE.bazel": 'module(name = "proofs_selftest", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
+    "good/MODULE.bazel": 'module(name = "proofs_selftest", version = "0.0.0")\nbazel_dep(name = "rattle")\n'
+                         'bazel_dep(name = "proofs_selftest_dep", version = "0.0.0")\n',
+    # A dependency: its axiom is the row's, and naming `use_extension` under another name hides nothing.
+    "dep/MODULE.bazel": 'module(name = "proofs_selftest_dep", version = "0.0.0")\nbazel_dep(name = "rattle")\n'
+                        'renamed = use_extension\n',
+    "dep/part/BUILD.bazel": _library_build("part", '    axioms = ["Prim.Axiom.lem"],\n'),
+    "dep/part/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
+    # A `logic` that a `select` picks, which Bazel's query gives no value. The build takes the default.
+    "good/picked/BUILD.bazel": 'config_setting(\n    name = "opt",\n    values = {"compilation_mode": "opt"},\n)\n\n'
+                               + _library_build("picked", '    logic = select({\n        ":opt": ":other",\n'
+                                                          '        "//conditions:default": "@rattle//bazel:checked_logic",\n    }),\n'),
+    "good/picked/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
     "good/proved/BUILD.bazel": _library_build("proved"),
     "good/proved/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
     "good/unproved/BUILD.bazel": _library_build("unproved", "    proved = False,\n"),
@@ -537,7 +569,8 @@ SELFTEST = {
     "good/program/BUILD.bazel": 'load("@rattle//bazel:rules.bzl", "rattle_binary")\n\n'
                                 'rattle_binary(\n    name = "program",\n    root = "main.rt",\n    srcs = ["main.rt"],\n)\n',
     "good/program/main.rt": "#![total]\n\nfn main() -> u8 {\n    0\n}\n",
-    "good/made/BUILD.bazel": 'genrule(\n    name = "made",\n    outs = ["made.txt"],\n    cmd = "true > $@",\n)\n',
+    "good/made/BUILD.bazel": 'genrule(\n    name = "made",\n    outs = ["made.txt"],\n    cmd = "true > $@",\n)\n'
+                              'filegroup(\n    name = "odd(1)",\n    srcs = [],\n)\n',
     "good/examples/alone/BUILD.bazel": _library_build("alone", "    proved = False,\n"),
     "good/examples/alone/lib.rt": _CONTRACT % "x",
     "wrong/MODULE.bazel": 'module(name = "proofs_selftest_wrong", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
@@ -556,25 +589,31 @@ def selftest(toolchain, work, disk_cache=None):
         with open(full, "w", encoding="utf-8") as f:
             f.write(body)
 
-    def of(name, folder, found=None):
+    def of(name, folder, **more):
         inner = os.path.join(work, name)
-        settings = project(inner, work, toolchain, name, None, disk_cache, local=folder)
-        return measure(inner, settings, name, found=found)
+        settings = project(inner, work, toolchain, name, None, disk_cache, local=folder, beside=more.pop("beside", None))
+        return measure(inner, settings, name, **more)
 
     found = {}
-    targets, code, errors = of("proofs_selftest", here, found)
+    dep = os.path.join(work, "dep")
+    ours = {(module, "0.0.0"): os.path.join(folder, "MODULE.bazel")
+              for module, folder in (("proofs_selftest", here), ("proofs_selftest_dep", dep))}
+    targets, code, errors = of("proofs_selftest", here, beside={"proofs_selftest_dep": dep}, ours=ours, found=found)
     seen = {label.split("//", 1)[1]: (proved, partly) for label, proved, _, partly in targets}
     expected = {"proved:proved": (True, False), "unproved:unproved": (False, False), "later:later": (False, False),
                 "partly:partly": (True, True), "reaches:reaches": (True, False),
                 "testdata/helper:helper": (True, False), "loose:loose": (False, False),
                 "testdata/off:off": (False, False), "tested:tested": (True, False),
                 "namesake:namesake": (False, False), "assumes:assumes": (True, False),
-                "program:program": (True, False)}
+                "program:program": (True, False), "picked:picked": (True, False)}
     if code != 0 or seen != expected:
         raise AssertionError("the self-test saw %s, build exit %s\n%s" % (seen, code, tail(errors, 30)))
-    says = (found.get("assumptions"), found.get("runs"))
-    wanted = ({"hatch-axioms", "hatch-unproved"},
-              ["proofs_selftest: the rule _library", "proofs_selftest: the rule genrule"])
+    says = (found.get("assumptions"), found.get("dependency_assumptions"), found.get("runs"))
+    wanted = ({"hatch-axioms", "hatch-logic", "hatch-unproved"},
+              {"proofs_selftest_dep@0.0.0": {"hatch-axioms"}},
+              ["proofs_selftest_dep@0.0.0: MODULE.bazel uses an extension or a repository rule",
+               "proofs_selftest: an unusual package or target name", "proofs_selftest: the rule _library",
+               "proofs_selftest: the rule genrule"])
     if says != wanted:
         raise AssertionError("the self-test heard %s from Bazel, not %s" % (says, wanted))
     for label, proved, sources, partly in targets:
