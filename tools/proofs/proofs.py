@@ -194,10 +194,16 @@ def source_path(label, name):
     return posixpath.join(found.group(1), found.group(2)) if found else None
 
 
+# The folders that the scan takes to be no part of what a module ships.
+NOT_SHIPPED = {"tests", "test", "testdata", "examples", "benches"}
+
+
 def built_targets(lines):
     """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, without the
-    hand-run ones (tests and editing helpers), from a query's `streamed_jsonproto` lines. `partly`: the target leaves
-    modules out of its proof."""
+    hand-run ones (tests and editing helpers) and those in test and example folders, from a query's
+    `streamed_jsonproto` lines. `partly`: the target leaves modules out of its proof.
+
+    A test program may need libraries that a user of the module never gets, so it says nothing about what they build."""
     out = []
     for line in lines:
         item = json.loads(line)
@@ -207,7 +213,8 @@ def built_targets(lines):
                 or len(stack) != 1 or not RATTLE_RULES.match(stack[0])):
             continue
         attributes = {a["name"]: a for a in rule.get("attribute", [])}
-        if "manual" in attributes.get("tags", {}).get("stringListValue", []):
+        folders = rule["name"].partition("//")[2].partition(":")[0].split("/")
+        if "manual" in attributes.get("tags", {}).get("stringListValue", []) or NOT_SHIPPED.intersection(folders):
             continue
         proved = all(attributes.get(a, {}).get("booleanValue") is True for a in ("proved", "proves_on_build"))
         sources = list(attributes.get("srcs", {}).get("stringListValue", []))

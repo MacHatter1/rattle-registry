@@ -130,6 +130,11 @@ class Targets(unittest.TestCase):
         self.assertEqual(proofs.built_targets(lines)[0][2:], (["@a//p:x.rt", "@a//:r.rt"], False))
         self.assertTrue(proofs.built_targets([rule("some", unproved=["m"])])[0][3])
 
+    def test_leaves_out_test_and_example_folders(self):
+        lines = [rule("@a//:a"), rule("@a//lib/testing:b"), rule("@a//tests/cases:cases"), rule("@a//x/examples:e"),
+                 rule("@a//:tests")]
+        self.assertEqual([t[0] for t in proofs.built_targets(lines)], ["@a//:a", "@a//lib/testing:b", "@a//:tests"])
+
     def test_a_label_of_the_module_is_a_path_in_it(self):
         self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
         self.assertEqual(proofs.source_path("@@a+//:src/lib.rt", "a"), "src/lib.rt")
