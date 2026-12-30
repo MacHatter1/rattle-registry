@@ -82,6 +82,15 @@ DANGEROUS_FLAGS = [
 ]
 DANGEROUS_FLAG_PREFIXES = ["remote", "bes_", "experimental_remote"]
 
+# What a MODULE.bazel reaches without loading it, so only by its name. The name alone counts, whatever it is called
+# afterwards.
+BUILD_NAMES = [
+    ("use_extension", "build-extension-use"),
+    ("use_repo_rule", "build-extension-use"),
+    ("register_toolchains", "build-register-toolchains"),
+    ("register_execution_platforms", "build-register-toolchains"),
+]
+
 # Starlark calls that run or fetch something at build time.
 BUILD_CALLS = [
     ("genrule", "build-genrule"),
@@ -93,8 +102,6 @@ BUILD_CALLS = [
     ("execute", "build-execute"),
     ("repository_rule", "build-repository-rule"),
     ("module_extension", "build-module-extension"),
-    ("use_extension", "build-extension-use"),
-    ("use_repo_rule", "build-extension-use"),
     ("download", "build-download"),
     ("download_and_extract", "build-download"),
     ("local_path_override", "build-local-path"),
@@ -105,8 +112,6 @@ BUILD_CALLS = [
     ("http_archive", "build-remote-source"),
     ("http_file", "build-remote-source"),
     ("git_repository", "build-remote-source"),
-    ("register_toolchains", "build-register-toolchains"),
-    ("register_execution_platforms", "build-register-toolchains"),
     ("rattle_logic", "hatch-logic"),
 ]
 
@@ -849,6 +854,8 @@ def strip_hash_comments(text):
                 else:
                     mode = STR
                     out.append(c)
+            elif c == 92 and (d == 10 or (d == 13 and e == 10)):
+                out.append(32)  # outside a string, it joins the line to the next
             else:
                 out.append(c)
         elif mode == LINE:
@@ -1194,6 +1201,21 @@ def minified(data):
     return False
 
 
+def squeeze_code(text):
+    """`squeeze` for Starlark: two names stay a space apart."""
+    out = bytearray()
+    gap = False
+    for c in text:
+        if c in WHITE:
+            gap = True
+            continue
+        if gap and out and is_ident(c) and is_ident(out[-1]):
+            out.append(32)
+        out.append(c)
+        gap = False
+    return bytes(out)
+
+
 def occurs_after(sq, needle, rule):
     """Some occurrence of `needle` whose previous byte is not an identifier
     byte (rule 0) or is a `.` (rule 1)."""
@@ -1214,7 +1236,11 @@ METHODS = ("execute", "download", "download_and_extract", "run_shell")
 def find_calls(stripped):
     """The rule ids of build-time calls in comment-stripped Starlark."""
     found = set()
-    sq = squeeze(stripped)
+    sq = squeeze_code(stripped)
+    named = set(words(stripped))
+    for name, rule in BUILD_NAMES:
+        if name.encode() in named:
+            found.add(rule)
     for name, rule in BUILD_CALLS:
         if occurs_after(sq, name.encode() + b"(", 1 if name in METHODS else 0):
             found.add(rule)
@@ -1947,7 +1973,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add(ident("minified", rs))
         if is_starlark(rel):
             st = strip_hash_comments(data)
-            sq = squeeze(st)
+            sq = squeeze_code(st)
             for rule in find_calls(st):
                 v.findings.add(ident(rule, rs))
                 if rule.startswith("hatch-"):

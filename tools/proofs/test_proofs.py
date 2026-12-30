@@ -2,8 +2,10 @@ import io
 import json
 import os
 import tarfile
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import proofs
 
@@ -109,12 +111,14 @@ class Claims(unittest.TestCase):
 
 
 def rule(name, stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), proved=True, later=False, tags=(),
-         unproved=(), needs=()):
+         unproved=(), needs=(), made=(), with_tests=None):
     attributes = [{"name": "proved", "booleanValue": proved}, {"name": "proves_on_build", "booleanValue": not later},
                   {"name": "tags", "stringListValue": list(tags)}, {"name": "unproved", "stringListValue": list(unproved)},
-                  {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"}]
+                  {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"},
+                  {"name": "with_tests", "stringValue": with_tests}]
     return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": "_library", "definitionStack": list(stack),
-                                               "attribute": attributes, "ruleInput": list(needs)}})
+                                               "attribute": attributes, "ruleInput": list(needs),
+                                               "instantiationStack": list(made)}})
 
 
 class Targets(unittest.TestCase):
@@ -138,17 +142,69 @@ class Targets(unittest.TestCase):
     def test_keeps_what_a_kept_target_needs_over_several_steps(self):
         alias = json.dumps({"type": "RULE", "rule": {"name": "@a//:via", "ruleClass": "alias",
                                                      "ruleInput": ["@a//testdata:helper"]}})
-        lines = [rule("@a//:a", needs=["@a//:via", "@a//:r.rt", "@a//:a.tests"]), rule("@a//:a.tests", tags=["manual"]), alias,
+        lines = [rule("@a//:a", needs=["@a//:via", "@a//:r.rt", "@a//:a.tests"], with_tests="@a//:a.tests"),
+                 rule("@a//:a.tests", tags=["manual"]), alias,
                  rule("@a//testdata:helper", proved=False, needs=["@a//tests:deeper"]),
                  rule("@a//tests:deeper", tags=["manual"]), rule("@a//tests:alone", proved=False),
                  rule("@a//:hand", tags=["manual"], needs=["@a//examples:e"]), rule("@a//examples:e")]
         self.assertEqual([(t[0], t[1]) for t in proofs.built_targets(lines)],
                          [("@a//:a", True), ("@a//testdata:helper", False), ("@a//tests:deeper", True)])
 
+    def test_leaves_out_what_rattles_own_rattle_test_made(self):
+        ours = ["a/BUILD.bazel:9:12: <toplevel>", "/b/external/rattle+/bazel/rules.bzl:536:13: rattle_test",
+                "/b/external/rattle+/bazel/rules.bzl:521:18: _harness"]
+        theirs = ["a/BUILD.bazel:3:1: <toplevel>", "/b/external/a+/defs.bzl:2:1: rattle_test"]
+        nested = ["/b/external/a+/external/rattle+/bazel/rules.bzl:1:1: rattle_test"]
+        lines = [rule("@a//:lib", with_tests="@a//:lib.tests", needs=["@a//:lib.tests"]),
+                 rule("@a//:lib.tests", tags=["manual"]),
+                 rule("@a//:t_harness", made=ours, proved=False, needs=["@a//:lib.tests"]),
+                 rule("@a//:namesake", made=theirs, proved=False), rule("@a//:nested", made=nested),
+                 rule("@a//:needed", made=ours), rule("@a//:user", needs=["@a//:needed", "@a//:user.tests"]),
+                 rule("@a//:user.tests", tags=["manual"])]
+        self.assertEqual([t[0] for t in proofs.built_targets(lines)],
+                         ["@a//:lib", "@a//:namesake", "@a//:nested", "@a//:needed", "@a//:user", "@a//:user.tests"])
+
     def test_a_label_of_the_module_is_a_path_in_it(self):
         self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
         self.assertEqual(proofs.source_path("@@a+//:src/lib.rt", "a"), "src/lib.rt")
         self.assertIsNone(proofs.source_path("@ab//:x.rt", "a"))
+
+
+class Network(unittest.TestCase):
+    OPEN_THEN_CLOSED = {"curl": [0, 7], "getent": [0, 2], "server": ["41", "41"]}
+
+    def close(self, **changes):
+        answers = {k: list(v) for k, v in dict(self.OPEN_THEN_CLOSED, **changes).items()}
+        ran = []
+
+        def fake(command, **_):
+            ran.append(command)
+            tool = next((t for t in ("curl", "getent") if t in command), None)
+            return subprocess.CompletedProcess(command, answers[tool].pop(0) if tool else 0, stdout="192.0.2.7")
+
+        def server(*words, **_):
+            return 0, answers["server"].pop(0), ""
+
+        with mock.patch.object(proofs.subprocess, "run", fake), mock.patch.object(proofs, "bazel", server), \
+                mock.patch.object(proofs.os.path, "exists", lambda path: True), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+            proofs.close_network("/w", "/s", "builder")
+        return ran, said.getvalue()
+
+    def test_both_firewalls_and_the_resolver_sockets_and_says_what_it_saw(self):
+        ran, said = self.close()
+        rules = [c for c in ran if c[2] in ("iptables", "ip6tables")]
+        self.assertEqual([c[2] for c in rules], ["iptables"] * 3 + ["ip6tables"] * 3)
+        self.assertTrue(all("builder" in c and "REJECT" in c for c in rules))
+        self.assertEqual([c[-1] for c in ran if "setfacl" in c], list(proofs.RESOLVER_SOCKETS))
+        self.assertIn("%s:443:192.0.2.7" % proofs.PROBE, [c for c in ran if "curl" in c][-1])
+        self.assertEqual(said.count("network: builder "), 3)
+
+    def test_stops_when_one_of_the_three_is_not_so(self):
+        for changes in ({"curl": [6]}, {"curl": [0, 0]}, {"getent": [2]}, {"getent": [0, 0]},
+                        {"server": ["41", "99"]}, {"server": [""]}):
+            with self.assertRaises(RuntimeError, msg=changes):
+                self.close(**changes)
 
 
 class Project(unittest.TestCase):

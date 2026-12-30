@@ -32,6 +32,9 @@ import tarfile
 import urllib.request
 
 COMPILER = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+# A host that the builds fetch from anyway: `close_network` tries it before and after.
+PROBE = "bcr.bazel.build"
+RESOLVER_SOCKETS = ("/run/systemd/resolve/io.systemd.Resolve", "/run/dbus/system_bus_socket")
 NAME = re.compile(r"[a-z]([a-z0-9._-]*[a-z0-9])?\Z")
 VERSION = re.compile(r"[A-Za-z0-9._+-]+\Z")
 CONTRACT = re.compile(rb"\b(ensures|requires)\b")
@@ -40,6 +43,8 @@ MARK = re.compile(rb"#!\[\s*(total|never_panics|never_overflows)\b")
 TEXT = re.compile(rb'''//[^\n]*|/\*.*?\*/|\bb?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])\'''', re.DOTALL)
 # A target counts only if Rattle's own rules file, in the toolchain's repository, is where its rule is defined.
 RATTLE_RULES = re.compile(r"/(?:(?!/external/).)*/external/rattle\+/bazel/rules\.bzl:\d+:\d+: <toplevel>\Z")
+# A step of the macros that made a target, when it is Rattle's own `rattle_test`: another macro may have that name.
+RATTLE_TEST = re.compile(RATTLE_RULES.pattern.replace("<toplevel>", "rattle_test"))
 CAPABILITIES = ("unsafe", "dialect")
 MAX_ARCHIVE = 64 << 20
 BUILD_TIME = 80 * 60
@@ -201,10 +206,10 @@ LEFT_OUT = {"tests", "test", "testdata", "examples", "benches"}
 
 def built_targets(lines):
     """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, from a query's
-    `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers) and those in
-    test and example folders are left out, unless a kept one needs them, over any number of rules: what is built for a
-    target counts with it. `partly`: the target leaves modules out of its proof."""
-    out, needs, kept = [], {}, []
+    `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers), the programs
+    of `rattle_test` and those in test and example folders are left out, unless a kept one needs them, over any number
+    of rules: what is built for a target counts with it. `partly`: the target leaves modules out of its proof."""
+    out, needs, tests, kept = [], {}, {}, []
     for line in lines:
         item = json.loads(line)
         rule = item.get("rule") or {}
@@ -216,7 +221,9 @@ def built_targets(lines):
             continue
         attributes = {a["name"]: a for a in rule.get("attribute", [])}
         folders = rule["name"].partition("//")[2].partition(":")[0].split("/")
-        if "manual" not in attributes.get("tags", {}).get("stringListValue", []) and not LEFT_OUT.intersection(folders):
+        tests[rule["name"]] = attributes.get("with_tests", {}).get("stringValue")
+        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not LEFT_OUT.intersection(folders)
+                and not any(RATTLE_TEST.match(step) for step in rule.get("instantiationStack", []))):
             kept.append(rule["name"])
         proved = all(attributes.get(a, {}).get("booleanValue") is True for a in ("proved", "proves_on_build"))
         sources = list(attributes.get("srcs", {}).get("stringListValue", []))
@@ -228,8 +235,8 @@ def built_targets(lines):
     while kept:
         above = kept.pop()
         for label in needs.get(above, []):
-            # Rattle's library names its own test build as an input; that one isn't built for a user.
-            if label not in reached and label != above + ".tests":
+            # A crate names its own test build as an input; that one isn't built for a user.
+            if label not in reached and label != tests.get(above):
                 reached.add(label)
                 kept.append(label)
     return [t for t in out if t[0] in reached]
@@ -254,7 +261,7 @@ def project(work, root, toolchain, name, version, disk_cache=None, local=None):
         f.write("common --registry=file://%s\ncommon --registry=https://bcr.bazel.build\n" % os.path.abspath(root))
         # No lock file and no links: the project folder stays as we wrote it.
         f.write("common --lockfile_mode=off\nbuild --symlink_prefix=/\n")
-        # Only Bazel's linux-sandbox enforces this; the machine holds no secret either way.
+        # Only Bazel's linux-sandbox enforces this, which these machines don't run: see `close_network`.
         f.write("build --sandbox_default_allow_network=false\n")
         if disk_cache:
             f.write("build --disk_cache=%s\n" % os.path.abspath(disk_cache))
@@ -286,6 +293,47 @@ def why(errors):
     return tail("\n".join(named), 20) + "\n| ...\n" + tail(errors, 20)
 
 
+def close_network(work, settings, user):
+    """From here on `user` can reach no address outside this machine and look up no name, and still talks to its own
+    Bazel server over the loopback. Each of the three is tried, printed for the run's log, and stops the job if not so."""
+    def as_user(*words):
+        return subprocess.run(["sudo", "-n", "-H", "-u", user, "--", *words], stdout=subprocess.PIPE, text=True)
+
+    def reaches(*words):
+        return as_user("curl", "-q", "-sS", "-o", "/dev/null", "--max-time", "20", "-w", "%{remote_ip}", *words,
+                       "https://" + PROBE + "/")
+
+    def server():
+        code, said, errors = bazel(work, settings, "info", "server_pid", timeout=600, user=user)
+        if code != 0 or not said.strip():
+            raise RuntimeError("the build's user doesn't reach its Bazel server:\n" + tail(errors, 20))
+        return said.strip()
+
+    # Each is tried with the network open first: without that, a failure afterwards would say nothing.
+    before, found, pid = reaches(), as_user("getent", "ahosts", PROBE), server()
+    if before.returncode != 0 or not before.stdout or found.returncode != 0:
+        raise RuntimeError("the build's user doesn't reach %s even with the network open" % PROBE)
+    for tables in ("iptables", "ip6tables"):
+        for rule in (["!", "-o", "lo"], ["-p", "udp", "--dport", "53"], ["-p", "tcp", "--dport", "53"]):
+            subprocess.run(["sudo", "-n", tables, "-w", "-I", "OUTPUT", "-m", "owner", "--uid-owner", user, *rule,
+                            "-j", "REJECT"], check=True)
+    # The system's resolver also answers over these sockets, which no firewall rule sees.
+    for path in RESOLVER_SOCKETS:
+        if os.path.exists(path):
+            subprocess.run(["sudo", "-n", "setfacl", "-m", "u:%s:---" % user, path], check=True)
+    # By the address it had, so that it is the connection that fails and not the lookup.
+    address = "[%s]" % before.stdout if ":" in before.stdout else before.stdout
+    if reaches("--resolve", "%s:443:%s" % (PROBE, address)).returncode == 0:
+        raise RuntimeError("the build's user still reaches an outside address")
+    print("network: %s can't reach the outside address %s" % (user, before.stdout))
+    if as_user("getent", "ahosts", PROBE).returncode == 0:
+        raise RuntimeError("the build's user still looks up names")
+    print("network: %s can't look up the name %s" % (user, PROBE))
+    if server() != pid:
+        raise RuntimeError("the build's user no longer reaches the Bazel server that it had")
+    print("network: %s still reaches its Bazel server (process %s) on the loopback" % (user, pid), flush=True)
+
+
 def measure(work, settings, name, user=None):
     """(targets, exit code, errors) of the module `name` as the project in `work` sees it."""
     # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
@@ -293,12 +341,18 @@ def measure(work, settings, name, user=None):
     if code != 0:
         raise RuntimeError("the toolchain doesn't load here:\n" + tail(errors, 20))
     code, said, errors = bazel(work, settings, "query", "--output=streamed_jsonproto", "--proto:definition_stack",
-                               'kind(" rule$", @%s//...)' % name, timeout=600, user=user)
+                               "--proto:instantiation_stack", 'kind(" rule$", @%s//...)' % name, timeout=600, user=user)
     targets = built_targets(said.splitlines()) if code == 0 else []
     if code != 0 or not targets:
         return targets, code or 1, errors if code != 0 else "no library or program of Rattle's rules found"
-    code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going", "--",
-                            *[target[0] for target in targets], user=user)
+    labels = [target[0] for target in targets]
+    if user:
+        # Bazel fetches what it needs while it analyses, and compiles and proves afterwards. Only the first gets the
+        # network. What fails here fails in the build again, which reports it.
+        bazel(work, settings, "build", "--nobuild", "--keep_going", "--", *labels, user=user)
+        close_network(work, settings, user)
+    code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going", "--", *labels,
+                            user=user)
     return targets, code, errors
 
 
@@ -327,7 +381,7 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     out["targets"] = len(targets)
     out["unproved_targets"] = sum(1 for _, proved, _, _ in targets if not proved)
     out["partly_proved_targets"] = sum(1 for _, proved, _, partly in targets if proved and partly)
-    # How Bazel ran the steps, which says whether its sandbox closed the network. For reading the run.
+    # How Bazel ran the steps. For reading the run.
     ran = re.findall(r"^INFO: \d+ process(?:es)?: .*$", errors, re.M)
     if ran:
         out["processes"] = ran[-1]
@@ -376,6 +430,14 @@ SELFTEST = {
     "good/loose/lib.rt": _CONTRACT % "x",
     "good/testdata/off/BUILD.bazel": _library_build("off", "    proved = False,\n"),
     "good/testdata/off/lib.rt": _CONTRACT % "x",
+    # What `rattle_test` makes serves only tests; a module's own macro of that name hides nothing.
+    "good/tested/BUILD.bazel": _library_build("tested") + 'load("@rattle//bazel:rules.bzl", "rattle_test")\n\n'
+                               'rattle_test(\n    name = "tested_test",\n    crate = ":tested",\n    proved = False,\n)\n',
+    "good/tested/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
+    "good/namesake/BUILD.bazel": 'load(":defs.bzl", "rattle_test")\n\nrattle_test(name = "namesake")\n',
+    "good/namesake/defs.bzl": 'load("@rattle//bazel:rules.bzl", "rattle_library")\n\ndef rattle_test(name):\n'
+                              '    rattle_library(name = name, root = "lib.rt", srcs = ["lib.rt"], proved = False)\n',
+    "good/namesake/lib.rt": _CONTRACT % "x",
     "good/examples/alone/BUILD.bazel": _library_build("alone", "    proved = False,\n"),
     "good/examples/alone/lib.rt": _CONTRACT % "x",
     "wrong/MODULE.bazel": 'module(name = "proofs_selftest_wrong", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
@@ -404,7 +466,8 @@ def selftest(toolchain, work, disk_cache=None):
     expected = {"proved:proved": (True, False), "unproved:unproved": (False, False), "later:later": (False, False),
                 "partly:partly": (True, True), "reaches:reaches": (True, False),
                 "testdata/helper:helper": (True, False), "loose:loose": (False, False),
-                "testdata/off:off": (False, False)}
+                "testdata/off:off": (False, False), "tested:tested": (True, False),
+                "namesake:namesake": (False, False)}
     if code != 0 or seen != expected:
         raise AssertionError("the self-test saw %s, build exit %s\n%s" % (seen, code, tail(errors, 30)))
     for label, proved, sources, partly in targets:
