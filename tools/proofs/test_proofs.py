@@ -2,8 +2,10 @@ import io
 import json
 import os
 import tarfile
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import proofs
 
@@ -166,6 +168,43 @@ class Targets(unittest.TestCase):
         self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
         self.assertEqual(proofs.source_path("@@a+//:src/lib.rt", "a"), "src/lib.rt")
         self.assertIsNone(proofs.source_path("@ab//:x.rt", "a"))
+
+
+class Network(unittest.TestCase):
+    OPEN_THEN_CLOSED = {"curl": [0, 7], "getent": [0, 2], "server": ["41", "41"]}
+
+    def close(self, **changes):
+        answers = {k: list(v) for k, v in dict(self.OPEN_THEN_CLOSED, **changes).items()}
+        ran = []
+
+        def fake(command, **_):
+            ran.append(command)
+            tool = next((t for t in ("curl", "getent") if t in command), None)
+            return subprocess.CompletedProcess(command, answers[tool].pop(0) if tool else 0, stdout="192.0.2.7")
+
+        def server(*words, **_):
+            return 0, answers["server"].pop(0), ""
+
+        with mock.patch.object(proofs.subprocess, "run", fake), mock.patch.object(proofs, "bazel", server), \
+                mock.patch.object(proofs.os.path, "exists", lambda path: True), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+            proofs.close_network("/w", "/s", "builder")
+        return ran, said.getvalue()
+
+    def test_both_firewalls_and_the_resolver_sockets_and_says_what_it_saw(self):
+        ran, said = self.close()
+        rules = [c for c in ran if c[2] in ("iptables", "ip6tables")]
+        self.assertEqual([c[2] for c in rules], ["iptables"] * 3 + ["ip6tables"] * 3)
+        self.assertTrue(all("builder" in c and "REJECT" in c for c in rules))
+        self.assertEqual([c[-1] for c in ran if "setfacl" in c], list(proofs.RESOLVER_SOCKETS))
+        self.assertIn("%s:443:192.0.2.7" % proofs.PROBE, [c for c in ran if "curl" in c][-1])
+        self.assertEqual(said.count("network: builder "), 3)
+
+    def test_stops_when_one_of_the_three_is_not_so(self):
+        for changes in ({"curl": [6]}, {"curl": [0, 0]}, {"getent": [2]}, {"getent": [0, 0]},
+                        {"server": ["41", "99"]}, {"server": [""]}):
+            with self.assertRaises(RuntimeError, msg=changes):
+                self.close(**changes)
 
 
 class Project(unittest.TestCase):

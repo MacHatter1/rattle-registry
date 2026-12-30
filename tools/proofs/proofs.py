@@ -32,6 +32,9 @@ import tarfile
 import urllib.request
 
 COMPILER = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+# A host that the builds fetch from anyway: `close_network` tries it before and after.
+PROBE = "bcr.bazel.build"
+RESOLVER_SOCKETS = ("/run/systemd/resolve/io.systemd.Resolve", "/run/dbus/system_bus_socket")
 NAME = re.compile(r"[a-z]([a-z0-9._-]*[a-z0-9])?\Z")
 VERSION = re.compile(r"[A-Za-z0-9._+-]+\Z")
 CONTRACT = re.compile(rb"\b(ensures|requires)\b")
@@ -258,7 +261,7 @@ def project(work, root, toolchain, name, version, disk_cache=None, local=None):
         f.write("common --registry=file://%s\ncommon --registry=https://bcr.bazel.build\n" % os.path.abspath(root))
         # No lock file and no links: the project folder stays as we wrote it.
         f.write("common --lockfile_mode=off\nbuild --symlink_prefix=/\n")
-        # Only Bazel's linux-sandbox enforces this; the machine holds no secret either way.
+        # Only Bazel's linux-sandbox enforces this, which these machines don't run: see `close_network`.
         f.write("build --sandbox_default_allow_network=false\n")
         if disk_cache:
             f.write("build --disk_cache=%s\n" % os.path.abspath(disk_cache))
@@ -290,6 +293,47 @@ def why(errors):
     return tail("\n".join(named), 20) + "\n| ...\n" + tail(errors, 20)
 
 
+def close_network(work, settings, user):
+    """From here on `user` can reach no address outside this machine and look up no name, and still talks to its own
+    Bazel server over the loopback. Each of the three is tried, printed for the run's log, and stops the job if not so."""
+    def as_user(*words):
+        return subprocess.run(["sudo", "-n", "-H", "-u", user, "--", *words], stdout=subprocess.PIPE, text=True)
+
+    def reaches(*words):
+        return as_user("curl", "-q", "-sS", "-o", "/dev/null", "--max-time", "20", "-w", "%{remote_ip}", *words,
+                       "https://" + PROBE + "/")
+
+    def server():
+        code, said, errors = bazel(work, settings, "info", "server_pid", timeout=600, user=user)
+        if code != 0 or not said.strip():
+            raise RuntimeError("the build's user doesn't reach its Bazel server:\n" + tail(errors, 20))
+        return said.strip()
+
+    # Each is tried with the network open first: without that, a failure afterwards would say nothing.
+    before, found, pid = reaches(), as_user("getent", "ahosts", PROBE), server()
+    if before.returncode != 0 or not before.stdout or found.returncode != 0:
+        raise RuntimeError("the build's user doesn't reach %s even with the network open" % PROBE)
+    for tables in ("iptables", "ip6tables"):
+        for rule in (["!", "-o", "lo"], ["-p", "udp", "--dport", "53"], ["-p", "tcp", "--dport", "53"]):
+            subprocess.run(["sudo", "-n", tables, "-w", "-I", "OUTPUT", "-m", "owner", "--uid-owner", user, *rule,
+                            "-j", "REJECT"], check=True)
+    # The system's resolver also answers over these sockets, which no firewall rule sees.
+    for path in RESOLVER_SOCKETS:
+        if os.path.exists(path):
+            subprocess.run(["sudo", "-n", "setfacl", "-m", "u:%s:---" % user, path], check=True)
+    # By the address it had, so that it is the connection that fails and not the lookup.
+    address = "[%s]" % before.stdout if ":" in before.stdout else before.stdout
+    if reaches("--resolve", "%s:443:%s" % (PROBE, address)).returncode == 0:
+        raise RuntimeError("the build's user still reaches an outside address")
+    print("network: %s can't reach the outside address %s" % (user, before.stdout))
+    if as_user("getent", "ahosts", PROBE).returncode == 0:
+        raise RuntimeError("the build's user still looks up names")
+    print("network: %s can't look up the name %s" % (user, PROBE))
+    if server() != pid:
+        raise RuntimeError("the build's user no longer reaches the Bazel server that it had")
+    print("network: %s still reaches its Bazel server (process %s) on the loopback" % (user, pid), flush=True)
+
+
 def measure(work, settings, name, user=None):
     """(targets, exit code, errors) of the module `name` as the project in `work` sees it."""
     # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
@@ -301,8 +345,14 @@ def measure(work, settings, name, user=None):
     targets = built_targets(said.splitlines()) if code == 0 else []
     if code != 0 or not targets:
         return targets, code or 1, errors if code != 0 else "no library or program of Rattle's rules found"
-    code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going", "--",
-                            *[target[0] for target in targets], user=user)
+    labels = [target[0] for target in targets]
+    if user:
+        # Bazel fetches what it needs while it analyses, and compiles and proves afterwards. Only the first gets the
+        # network. What fails here fails in the build again, which reports it.
+        bazel(work, settings, "build", "--nobuild", "--keep_going", "--", *labels, user=user)
+        close_network(work, settings, user)
+    code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going", "--", *labels,
+                            user=user)
     return targets, code, errors
 
 
@@ -331,7 +381,7 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     out["targets"] = len(targets)
     out["unproved_targets"] = sum(1 for _, proved, _, _ in targets if not proved)
     out["partly_proved_targets"] = sum(1 for _, proved, _, partly in targets if proved and partly)
-    # How Bazel ran the steps, which says whether its sandbox closed the network. For reading the run.
+    # How Bazel ran the steps. For reading the run.
     ran = re.findall(r"^INFO: \d+ process(?:es)?: .*$", errors, re.M)
     if ran:
         out["processes"] = ran[-1]
