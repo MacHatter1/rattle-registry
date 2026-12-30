@@ -326,6 +326,7 @@
     "build-actions-run",
     "build-cc-deps",
     "build-dep-external",
+    "build-dep-unread",
     "build-download",
     "build-execute",
     "build-extension-use",

@@ -1655,21 +1655,21 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
     let sq = squeeze_code(stripped);
     let s = sq.as_slice();
     let mut out: Vec<Vec<u8>> = Vec::new();
-    // What a MODULE.bazel reaches without loading it, so only by its name. The
-    // name alone counts, whatever it is called afterwards.
+    // Names that count by themselves, however they are used and whatever they are
+    // called afterwards.
+    name(&mut out, stripped, "genrule", "build-genrule");
+    name(&mut out, stripped, "repository_rule", "build-repository-rule");
+    name(&mut out, stripped, "module_extension", "build-module-extension");
     name(&mut out, stripped, "use_extension", "build-extension-use");
     name(&mut out, stripped, "use_repo_rule", "build-extension-use");
     name(&mut out, stripped, "register_toolchains", "build-register-toolchains");
     name(&mut out, stripped, "register_execution_platforms", "build-register-toolchains");
-    call(&mut out, s, "genrule(", 0, "build-genrule");
     call(&mut out, s, "sh_binary(", 0, "build-sh");
     call(&mut out, s, "sh_test(", 0, "build-sh");
     call(&mut out, s, "sh_library(", 0, "build-sh");
     call(&mut out, s, "run_shell(", 1, "build-run-shell");
     call(&mut out, s, "actions.run(", 0, "build-actions-run");
     call(&mut out, s, "execute(", 1, "build-execute");
-    call(&mut out, s, "repository_rule(", 0, "build-repository-rule");
-    call(&mut out, s, "module_extension(", 0, "build-module-extension");
     call(&mut out, s, "download(", 1, "build-download");
     call(&mut out, s, "download_and_extract(", 1, "build-download");
     call(&mut out, s, "local_path_override(", 0, "build-local-path");
@@ -1688,7 +1688,8 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
     if list_value(s, "unproved=[") || list_value(s, "unproved_tests=[") {
         insert(&mut out, "hatch-unproved".as_bytes());
     }
-    if occurs_after(s, "proved=False".as_bytes(), 0) || occurs_after(s, "proves_on_build=False".as_bytes(), 0) {
+    if not_true(s, "proved=") || not_true(s, "proves_on_build=") || not_true(s, "\"proved\":")
+        || not_true(s, "'proved':") || not_true(s, "\"proves_on_build\":") || not_true(s, "'proves_on_build':") {
         insert(&mut out, "hatch-proved-false".as_bytes());
     }
     out
@@ -1698,6 +1699,90 @@ fn call(out: &mut Vec<Vec<u8>>, s: &[u8], needle: &str, rule: u8, id: &str) {
     if occurs_after(s, needle.as_bytes(), rule) {
         insert(out, id.as_bytes());
     }
+}
+
+/// Does this squeezed text start with a value that is `True` and nothing else?
+fn plainly_true(rest: &[u8]) -> bool {
+    if !rest.starts_with("True".as_bytes()) {
+        return false;
+    }
+    let c = at(rest, 4);
+    if rest.len() == 4 || c == b',' || c == b')' || c == b']' || c == b'}' {
+        return true;
+    }
+    let after = rest_of(rest, 5);
+    c == 32 && !starts_word(after, "and") && !starts_word(after, "or") && !starts_word(after, "if")
+        && !starts_word(after, "in") && !starts_word(after, "not")
+}
+
+fn starts_word(s: &[u8], w: &str) -> bool {
+    s.starts_with(w.as_bytes()) && !is_ident(at(s, w.len()))
+}
+
+/// Some `key=`, or key in quotes before a `:`, whose value is not plainly `True`.
+fn not_true(hay: &[u8], key: &str) -> bool {
+    let needle = key.as_bytes();
+    let quoted = at(needle, 0) == 34 || at(needle, 0) == 39;
+    let mut i: usize = 0;
+    let mut found: bool = false;
+    'scan: while i < hay.len() {
+        if !found && rest_of(hay, i).starts_with(needle) {
+            let prev = if i == 0 || quoted { 32 } else { at(hay, i - 1) };
+            let rest = rest_of(hay, i.saturating_add(needle.len()));
+            if !is_ident(prev) && at(rest, 0) != b'=' && !plainly_true(rest) {
+                found = true;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Is there a `bazel_dep` whose name `bazel_deps` can't be said to have read:
+/// more of that word than calls with a name first, in double quotes, that ends
+/// where the value ends?
+pub fn deps_unread(stripped: &[u8]) -> bool {
+    let sq = squeeze_code(stripped);
+    let s = sq.as_slice();
+    let needle = "bazel_dep(name=\"".as_bytes();
+    let mut plain: usize = 0;
+    let mut i: usize = 0;
+    'scan: while i < s.len() {
+        if rest_of(s, i).starts_with(needle) {
+            let prev = if i == 0 { 32 } else { at(s, i - 1) };
+            let body = rest_of(s, i.saturating_add(needle.len()));
+            match find_from(body, "\"".as_bytes(), 0) {
+                Some(end) => {
+                    let after = at(body, end.saturating_add(1));
+                    if !is_ident(prev) && end > 0 && (after == b',' || after == b')') {
+                        plain = plain.saturating_add(1);
+                    }
+                }
+                None => {}
+            }
+        }
+        i += 1;
+    }
+    plain != count_word(stripped, "bazel_dep".as_bytes())
+}
+
+fn count_word(text: &[u8], w: &[u8]) -> usize {
+    let mut cur: Vec<u8> = Vec::new();
+    let mut n: usize = 0;
+    for &c in text.iter() {
+        if is_ident(c) {
+            cur.push(c);
+        } else {
+            if same(cur.as_slice(), w) {
+                n = n.saturating_add(1);
+            }
+            cur = Vec::new();
+        }
+    }
+    if same(cur.as_slice(), w) {
+        n = n.saturating_add(1);
+    }
+    n
 }
 
 fn name(out: &mut Vec<Vec<u8>>, stripped: &[u8], word: &str, id: &str) {
@@ -2085,10 +2170,58 @@ fn std_step(toks: &Vec<Token>, k: usize, seen: u64) -> u64 {
     }
 }
 
+/// An open bracket and what it holds so far.
+#[derive(Drop)]
+struct Group {
+    call: bool,
+    value: bool,
+    /// The word before the `!` is one an expression can follow.
+    keyword: bool,
+    repeated: bool,
+    key: bool,
+    std: bool,
+    /// A bare `std` not given to a value macro.
+    alone: bool,
+}
+
+/// Macros of the standard library and of logging, which take values.
+fn value_macro(toks: &Vec<Token>, k: usize) -> bool {
+    is_mark(toks, k, "print") || is_mark(toks, k, "println") || is_mark(toks, k, "eprint")
+        || is_mark(toks, k, "eprintln") || is_mark(toks, k, "format") || is_mark(toks, k, "format_args")
+        || is_mark(toks, k, "write") || is_mark(toks, k, "writeln") || is_mark(toks, k, "panic")
+        || is_mark(toks, k, "unreachable") || is_mark(toks, k, "assert") || is_mark(toks, k, "assert_eq")
+        || is_mark(toks, k, "assert_ne") || is_mark(toks, k, "debug_assert")
+        || is_mark(toks, k, "debug_assert_eq") || is_mark(toks, k, "debug_assert_ne")
+        || is_mark(toks, k, "vec") || is_mark(toks, k, "dbg") || is_mark(toks, k, "trace")
+        || is_mark(toks, k, "debug") || is_mark(toks, k, "info") || is_mark(toks, k, "warn")
+        || is_mark(toks, k, "error")
+}
+
+/// Words an expression can follow, as in `if !(..)`, which is no macro call.
+fn expression_word(toks: &Vec<Token>, k: usize) -> bool {
+    is_mark(toks, k, "if") || is_mark(toks, k, "while") || is_mark(toks, k, "return")
+        || is_mark(toks, k, "match") || is_mark(toks, k, "in") || is_mark(toks, k, "else")
+        || is_mark(toks, k, "break") || is_mark(toks, k, "yield")
+}
+
+/// `std` not followed by an ordinary name.
+fn bare_std(toks: &Vec<Token>, i: usize) -> bool {
+    let after = i.saturating_add(1);
+    if !is_mark(toks, i, "std") || (i >= 1 && is_mark(toks, i.saturating_sub(1), "$")) {
+        false
+    } else if path_at(toks, after) {
+        let third = i.saturating_add(3);
+        !is_mark(toks, third, "{") && !(is_name(toks, third) && !is_mark(toks, third, "os"))
+    } else {
+        !is_mark(toks, after, ":")
+    }
+}
+
 /// Can a path to IO be written here without `std::` in front? True where a
 /// `use` item renames `std`, names `std::os` or `std::os::unix`, or takes all
 /// of one of the three with `*`, and where a macro's variable stands for part
-/// of such a path. The other names are not followed.
+/// of such a path, and for some forms within macros. The other names are not
+/// followed.
 fn renamed_std(toks: &Vec<Token>) -> bool {
     // Inside a `use` item: what stood before each open `{`, the path now read,
     // and whether it has ended in a name or `*` that is bound as it stands.
@@ -2096,11 +2229,118 @@ fn renamed_std(toks: &Vec<Token>) -> bool {
     let mut using = false;
     let mut seen: u64 = 0;
     let mut leaf = false;
+    // Tokens after a macro variable: 1 `$`, 2 the variable, 3 a list in braces.
+    let mut after: u64 = 0;
+    let mut depth: u64 = 0;
+    // Within another variable that follows one.
+    let mut second = false;
+    let mut opened: Vec<Group> = Vec::new();
+    // Just after `$( ... )`.
+    let mut closed = false;
     let mut k: usize = 0;
     for _token in toks.iter() {
         let i = k;
         let next = i.saturating_add(1);
         k = next;
+        if second && !(is_mark(toks, i, "$") || (is_name(toks, i) && !is_mark(toks, i, "as"))) {
+            if is_mark(toks, i, "as") || (path_at(toks, i) && std_reach(toks, i.saturating_add(2))) {
+                return true;
+            }
+            second = false;
+        }
+        if closed {
+            if is_mark(toks, i, "*") || is_mark(toks, i, "+") || is_mark(toks, i, "?") {
+                after = 2;
+                closed = false;
+                continue;
+            }
+            closed = is_mark(toks, next, "*") || is_mark(toks, next, "+");
+            if closed {
+                continue;
+            }
+        }
+        if after == 1 {
+            after = 2;
+        } else if after == 2 {
+            if bare_std(toks, i) {
+                return true;
+            }
+            second = second || (is_mark(toks, i, "$") && !is_mark(toks, next, "crate"));
+            if is_mark(toks, i, "{") {
+                after = 3;
+                depth = 1;
+            } else if !is_mark(toks, i, "crate") && !is_mark(toks, i, ":") {
+                after = 0;
+            }
+        } else if after == 3 {
+            if bare_std(toks, i) {
+                return true;
+            }
+            second = second || (is_mark(toks, i, "$") && !is_mark(toks, next, "crate"));
+            if is_mark(toks, i, "{") {
+                depth = depth.saturating_add(1);
+            } else if is_mark(toks, i, "}") {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    after = 0;
+                }
+            } else if !is_name(toks, i) && !is_mark(toks, i, ",") && !is_mark(toks, i, ":") && !is_mark(toks, i, "*") {
+                after = 0;
+            }
+        }
+        if is_mark(toks, i, "$") && !is_mark(toks, next, "crate") {
+            after = 1;
+            if i >= 2 && is_mark(toks, i.saturating_sub(1), "crate") && is_mark(toks, i.saturating_sub(2), "extern") {
+                return true;
+            }
+        }
+        if is_mark(toks, i, "(") || is_mark(toks, i, "[") || is_mark(toks, i, "{") {
+            let call = i >= 2 && is_mark(toks, i.saturating_sub(1), "!") && is_name(toks, i.saturating_sub(2));
+            opened.push(Group {
+                call: call,
+                value: call && value_macro(toks, i.saturating_sub(2)),
+                keyword: call && expression_word(toks, i.saturating_sub(2)),
+                repeated: i >= 1 && is_mark(toks, i.saturating_sub(1), "$"),
+                key: false,
+                std: false,
+                alone: false,
+            });
+        } else if is_mark(toks, i, ")") || is_mark(toks, i, "]") || is_mark(toks, i, "}") {
+            match opened.pop() {
+                Some(group) => {
+                    if group.call && ((group.key && group.std) || (group.alone && !group.value && !group.keyword)) {
+                        return true;
+                    }
+                    match opened.pop() {
+                        Some(top) => opened.push(Group {
+                            call: top.call,
+                            value: top.value,
+                            keyword: top.keyword,
+                            repeated: top.repeated,
+                            key: top.key || group.key,
+                            std: top.std || group.std,
+                            alone: top.alone || (group.alone && !group.value),
+                        }),
+                        None => {}
+                    }
+                    closed = group.repeated;
+                }
+                None => {}
+            }
+        }
+        match opened.pop() {
+            Some(top) => opened.push(Group {
+                call: top.call,
+                value: top.value,
+                keyword: top.keyword,
+                repeated: top.repeated,
+                key: top.key || is_mark(toks, i, "use") || is_mark(toks, i, "extern") || is_mark(toks, i, "$")
+                    || (is_mark(toks, i, "crate") && !path_at(toks, next)),
+                std: top.std || bare_std(toks, i),
+                alone: top.alone || bare_std(toks, i),
+            }),
+            None => {}
+        }
         if is_mark(toks, i, "$") && !is_mark(toks, next, "crate") {
             if using {
                 return true;
@@ -2694,6 +2934,9 @@ pub fn scan_tar(
                 if rule.starts_with("hatch-".as_bytes()) {
                     insert(&mut hatches, rule.as_slice());
                 }
+            }
+            if ends(lower(rel).as_slice(), "module.bazel") && deps_unread(st.as_slice()) {
+                add(&mut findings, "build-dep-unread", rs);
             }
             for dep in bazel_deps(st.as_slice()).iter() {
                 let d = dep.as_slice();

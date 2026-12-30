@@ -30,6 +30,18 @@ occurs_after = record {
   scan-measure = λ now. length now.hay - now.i;
 }
 
+abbrev pub not_true : given.not_true-given
+not_true = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.hay - now.i;
+}
+
+abbrev pub deps_unread : given.deps_unread-given
+deps_unread = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.s - now.i;
+}
+
 abbrev pub list_value : given.list_value-given
 list_value = record {
   scan = λ now. ⊤;
