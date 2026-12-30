@@ -104,6 +104,34 @@ class Delivery(unittest.TestCase):
                 mock.patch.object(dc, "verdict", return_value=("success", "passed", [], [])):
             return checker.run(only, recheck)
 
+    def test_a_pass_with_notes_waits_for_its_comment(self):
+        self.decision = ("success", "passed", ["read this first"], [], [])
+        self.gh.refuse.add("POST")
+        self.poll()
+        self.assertEqual(self.gh.statuses[-1][1]["state"], "error")
+        self.assertTrue(self.gh.statuses[-1][1]["description"].startswith("the report could not be posted: passed"))
+        posted = len(self.gh.statuses)
+        self.poll()
+        self.assertEqual(len(self.gh.statuses), posted)  # said once, not at every poll
+        self.assertNotIn("success", [b["state"] for _, b in self.gh.statuses])
+        self.gh.refuse.clear()
+        self.poll()
+        self.assertEqual(self.gh.statuses[-1][1]["state"], "success")
+        self.assertEqual(self.gh.statuses[-1][1]["target_url"], self.gh.comments[1]["html_url"])
+        self.assertEqual(self.poll(), {})
+
+    def test_a_pass_with_nothing_to_say_needs_no_comment(self):
+        self.decision = ("success", "passed", [], [], [])
+        self.gh.refuse.add("POST")
+        self.poll()
+        self.assertEqual(self.gh.statuses[-1][1]["state"], "success")
+
+    def test_the_note_a_status_carries(self):
+        self.assertEqual(dc.headline(["modules/a/1.0.0/source.json"], {}), "")
+        self.assertEqual(dc.headline([".github/workflows/validate.yml", "notes.txt"], {}),
+                         "changes 2 files outside the data, 1 run by CI")
+        self.assertEqual(dc.headline([], {"accepted": ["x"]}), "accepts findings itself")
+
     def test_status_retry_keeps_the_comment_url(self):
         self.gh.refuse.add("fix this")
         self.poll()

@@ -469,7 +469,11 @@ transaction before it tries to send them. If the running status fails, the
 check is deferred before spending money. After a check, a refused comment
 or final status leaves the result in place. The next poll can deliver either
 write independently, even with no box available. A status sent while a comment
-is unavailable has no link. Retrying a write neither consumes an attempt nor
+is unavailable has no link. A pass with notes is the exception: while GitHub
+refuses its comment, the status is `error: the report could not be posted`, and
+it becomes `success` once the comment is there. A passing status also says
+itself whether the pull request changes files outside the data or accepts
+findings. Retrying a write neither consumes an attempt nor
 restarts the wait for main. Actual check errors and checks waiting for main
 keep their usual retry schedule. A database error stops the run.
 
