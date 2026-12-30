@@ -141,7 +141,7 @@
       "module": "exo_http_rt",
       "version": "0.1.0",
       "finding": "provenance-extra:MIRROR.patch",
-      "reason": "Documented mirror overlay: the overlay itself as a unified diff, as Apache-2.0 section 4(b) asks."
+      "reason": "Documented mirror overlay, as Apache-2.0 section 4(b) asks: a note naming the upstream commit, then unified diffs of src/lib.rt, BUILD.bazel and MODULE.bazel. The deleted src/differential.rt and the added LICENSE are named in the note only."
     },
     {
       "module": "rattle_crypto",
@@ -2439,7 +2439,7 @@
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-unsafe",
-      "reason": "ffi/src/lib.rt (#[unsafe(no_mangle)] exports) and framework/ironwire-core/src/{lib,lifecycle,raw,routes,write}.rs (unsafe calls through raw.rs into the shared library, passing slices' pointer and length). None is in a library crate. Disclosed in catalog caveats."
+      "reason": "ffi/src/lib.rt (#[unsafe(no_mangle)] exports) and framework/ironwire-core/src/{lib,lifecycle,raw,routes,write}.rs (unsafe calls through raw.rs into the shared library, passing slices' pointer and length). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
@@ -2451,7 +2451,7 @@
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-net",
-      "reason": "server/src/main.rt and events.rt (TcpListener/TcpStream: the experimental server), framework/ironwire-web/src/{server,connection,config,extract}.rs (tokio TcpListener, socket addresses) and bench/rust/src/bin/{conform,fuzz,load}.rs (clients that send requests to a server under test). None is in a library crate. Disclosed in catalog caveats."
+      "reason": "server/src/main.rt and events.rt (TcpListener/TcpStream: the experimental server), framework/ironwire-web/src/{server,connection,config,extract}.rs (tokio TcpListener, socket addresses) and bench/rust/src/bin/{conform,fuzz,load}.rs (clients that send requests to a server under test). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
@@ -2463,13 +2463,13 @@
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-fs",
-      "reason": "server/src/main.rt (std::fs: reads its config file and serves static files behind the proven paths check) and server/src/events.rt (std::os::fd::AsRawFd, the socket fds it registers with epoll), ffi/native/src/main.rt and bench/rattle/src/main.rt (read input files), bench/rust/src/main.rs (reads inputs), framework/ironwire-core/build.rs (copies the prebuilt libironwire_core.so into OUT_DIR). None is in a library crate. Disclosed in catalog caveats."
+      "reason": "server/src/main.rt (std::fs: reads its config file and serves static files behind the proven paths check) and server/src/events.rt (std::os::fd::AsRawFd, the socket fds it registers with epoll), ffi/native/src/main.rt and bench/rattle/src/main.rt (read input files), bench/rust/src/main.rs (reads inputs), framework/ironwire-core/build.rs (copies the prebuilt libironwire_core.so into OUT_DIR). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "cap-env",
-      "reason": "std::env in server/src/main.rt (arguments), ffi/native and bench/rattle main.rt (arguments), bench/rust (arguments), framework/ironwire-core/build.rs (IRONWIRE_CORE_LIB_DIR, OUT_DIR), framework/ironwire-data/src/{config,testing}.rs and ironwire-web/src/{config,logging}.rs (configuration variables, TEST_DATABASE_URL, LOG_FORMAT). None is in a library crate. Disclosed in catalog caveats."
+      "reason": "std::env in server/src/main.rt (arguments), ffi/native and bench/rattle main.rt (arguments), bench/rust (arguments), framework/ironwire-core/build.rs (IRONWIRE_CORE_LIB_DIR, OUT_DIR), framework/ironwire-data/src/{config,testing}.rs and ironwire-web/src/{config,logging}.rs (configuration variables, TEST_DATABASE_URL, LOG_FORMAT). None is in one of the library crates under crates/. //ffi:ironwire_core is a rattle_library of its own with proved = False, which none of them needs; the crates under framework/ are Cargo crates, which no BUILD file builds. Disclosed in catalog caveats."
     },
     {
       "module": "ironwire",
@@ -2673,7 +2673,7 @@
       "module": "rattle_osc7501",
       "version": "0.9.0",
       "finding": "hatch-ffi:wasm/adapter.rs",
-      "reason": "The Wasm adapter's extern \"C\" exports (lines 92-135), for the Cargo/rustc WebAssembly build only; no BUILD file references wasm/. Disclosed in catalog caveats."
+      "reason": "The Wasm adapter's extern \"C\" exports (six of them, from line 92 to the end of the file), for the Cargo/rustc WebAssembly build only; no BUILD file references wasm/. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_osc7501",
@@ -3471,7 +3471,7 @@
       "module": "pbwire_rattle",
       "version": "0.0.0-20261221",
       "finding": "provenance-extra:MIRROR.patch",
-      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and folder, the added LICENSE and the registry-assigned version."
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): a header naming the upstream commit and folder, the added LICENSE and the registry-assigned version, then a unified diff of MODULE.bazel. The added LICENSE is named in the header only."
     },
     {
       "module": "pbwire_rattle",
@@ -3933,7 +3933,7 @@
       "module": "rattle_network",
       "version": "0.0.0-20261222",
       "finding": "cap-net",
-      "reason": "Only compare/: no file imports std::net; the scan counts net because extern \"C\" files there use the words connect, accept or bind (rattle_end_connect, rattle_end_accept and the comparison programs' calls to them), which are the stack's own TCP operations exported for the smoltcp comparison, not socket calls. No library crate is affected. Disclosed in catalog caveats."
+      "reason": "Only compare/ is what counts here: the scan counts net because extern \"C\" files there use the words connect, accept or bind (rattle_end_connect, rattle_end_accept and the comparison programs' calls to them), which are the stack's own TCP operations exported for the smoltcp comparison, not socket calls. The one file that imports std::net, examples/host/src/main.rt, takes only the address types Ipv4Addr and Ipv6Addr. No library crate is affected. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_network",
@@ -5067,13 +5067,13 @@
       "module": "verified_wasm",
       "version": "0.1.0",
       "finding": "cap-fs",
-      "reason": "Rust harness only: verified-wasm/build.rs (writes the downloaded .so into OUT_DIR), src/bin/gen_corpus.rs (writes corpus .wasm files), src/bin/bench_compare.rs (reads Cachegrind output) and verifier/diff_oracle/src/{main,brick_probes}.rs (read .wast/.json, write JSON reports); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::fs. Disclosed in catalog caveats."
+      "reason": "Rust harness only: verified-wasm/build.rs (writes the downloaded .so into OUT_DIR), src/bin/gen_corpus.rs (writes corpus .wasm files), src/bin/bench_compare.rs (makes, copies and deletes files in a work folder of its own under /dev/shm or the temporary folder, reads Cachegrind output and writes benchmarks/results.json) and verifier/diff_oracle/src/{main,brick_probes}.rs (read .wast/.json, write JSON reports); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::fs. The catalog caveats name the harness, not what it does with files."
     },
     {
       "module": "verified_wasm",
       "version": "0.1.0",
       "finding": "cap-env",
-      "reason": "Rust harness only: verified-wasm/build.rs (VERIFIED_WASM_LIB_PATH/LIB_DIR/NO_DOWNLOAD/RELEASE_BASE_URL and Cargo's variables), src/ffi.rs (library path), src/bin/ratchet_runner.rs and bench_compare.rs (argv, temp dir) and verifier/diff_oracle/src/main.rs (argv); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::env. Disclosed in catalog caveats."
+      "reason": "Rust harness only: verified-wasm/build.rs (VERIFIED_WASM_LIB_PATH/LIB_DIR/NO_DOWNLOAD/RELEASE_BASE_URL and Cargo's variables), src/ffi.rs (library path), src/bin/ratchet_runner.rs and bench_compare.rs (argv, temp dir) and verifier/diff_oracle/src/main.rs (argv); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::env. The catalog caveats name the harness, not what it reads from the environment or its arguments."
     },
     {
       "module": "verified_wasm",
