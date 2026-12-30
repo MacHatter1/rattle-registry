@@ -218,6 +218,9 @@ ul.rows li:last-child { border-bottom: 1px solid var(--rule); }
 /* A link, but drawn as a pill: the author said yes, the link shows where. */
 .pill.approved { color: var(--ok); border-color: var(--ok); }
 a.pill.approved { text-decoration: none; }
+.pill.yanked { color: var(--warn); border-color: var(--warn); }
+tr.yanked td code, tr.yanked td .integrity { opacity: .6; }
+tr.yanked-why td { color: var(--warn); }
 a.pill.approved:hover, a.pill.approved:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 
 .versions {

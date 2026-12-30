@@ -229,6 +229,9 @@ jobs:
       - name: The archive fuzzer notices what it is there for
         run: python3 -I tools/scan/testdata/test_fuzz_tar.py
 
+      - name: install.sh adds no yanked version
+        run: python3 -I tools/ci/test_install.py
+
       - name: Every check rejects its broken registry
         run: python3 -I tools/check/testdata/run_fixtures.py "$RUNNER_TEMP/check-fixtures" --python .
 
