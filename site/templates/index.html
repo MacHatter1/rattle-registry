@@ -114,7 +114,7 @@ common --registry=https://bcr.bazel.build</code></pre>
     </li>
     <li>
       <div class="row-head"><span><span class="pill mirror">mirrored</span></span></div>
-      <span class="desc">Upstream published no release asset for this version, so this registry hosts an immutable repack of a pinned commit and records its integrity, licence and notices intact. Unmodified unless its page says it is a modified repack; then the page says what changed, and the archive carries the full diff as <code>MIRROR.patch</code>. A mirror is not an endorsement by the author, and carries no warranty from them. When a mirror also shows <em>author approved</em>, the archive is still hosted by this registry, and it is not an upstream release.</span>
+      <span class="desc">Upstream published no release asset for this version, so this registry hosts a repack of a pinned commit and records its integrity, licence and notices intact. Unmodified unless its page says it is a modified repack; then the page says what changed, and the archive carries the full diff as <code>MIRROR.patch</code>. A mirror is not an endorsement by the author, and carries no warranty from them. When a mirror also shows <em>author approved</em>, the archive is still hosted by this registry, and it is not an upstream release.</span>
     </li>
     <li>
       <div class="row-head"><span><span class="pill approved">author approved</span></span></div>
@@ -141,9 +141,8 @@ common --registry=https://bcr.bazel.build</code></pre>
   <h2>How entries are trusted</h2>
   <p>
     A registry whose integrity hashes are wrong is worse than no registry: Bazel
-    refuses the download and the failure reads as a network problem, which sends
-    whoever hits it looking in entirely the wrong place. So nothing here is taken
-    on faith. Every entry gets every check on every pull request and every push
+    refuses the download and every build that needs it stops. So nothing here is
+    taken on faith. Every entry gets every check on every pull request and every push
     &mdash; the recorded hash against the actual bytes, the declared name and
     version against the archive&rsquo;s own <code>MODULE.bazel</code>, that file
     byte-for-byte against the copy stored beside the entry, and the

@@ -25,7 +25,7 @@ use site_render::stats::{
     stats_note, version_downloads,
 };
 use site_render::{
-    Mod, Version, badges, facts, index_rows, index_rows_by, mirror_note, release_notes_url,
+    Mod, Version, badges, dep_snippet, facts, index_rows, index_rows_by, mirror_note, release_notes_url,
     version_rows,
 };
 
@@ -95,7 +95,7 @@ fn earlier(hay: &[u8], a: &str, b: &str) -> bool {
 }
 
 fn version(v: &str) -> Version {
-    Version { version: bytes(v), url: bytes("https://example.invalid/a.tar.gz"), integrity: bytes("sha256-x"), strip_prefix: bytes("a"), caps: Vec::new(), pin: Vec::new(), patch: Vec::new() }
+    Version { version: bytes(v), url: bytes("https://example.invalid/a.tar.gz"), integrity: bytes("sha256-x"), strip_prefix: bytes("a"), caps: Vec::new(), pin: Vec::new(), patch: Vec::new(), yank: Vec::new() }
 }
 
 fn versions(list: &[&str]) -> Vec<Version> {
@@ -357,13 +357,14 @@ fn pure_cases(r: &mut Run) {
     r.check(has(block.as_slice(), "&lt;b&gt;"), "and shown escaped");
 
     mirror_cases(r);
+    yank_cases(r);
 }
 
 fn mirror_version(module: &str, v: &str, url: &str, patch: &str) -> Version {
     let mut prefix = bytes(module);
     prefix.push(b'-');
     prefix.extend_from_slice(v.as_bytes());
-    Version { version: bytes(v), url: bytes(url), integrity: bytes("sha256-x"), strip_prefix: prefix, caps: Vec::new(), pin: Vec::new(), patch: bytes(patch) }
+    Version { version: bytes(v), url: bytes(url), integrity: bytes("sha256-x"), strip_prefix: prefix, caps: Vec::new(), pin: Vec::new(), patch: bytes(patch), yank: Vec::new() }
 }
 
 /// A mirror at `pin` with the given versions, oldest first.
@@ -387,6 +388,36 @@ fn one(module: &str, url: &str, patch: &str) -> Vec<Version> {
     let mut vs: Vec<Version> = Vec::new();
     vs.push(mirror_version(module, "0.1.0", url, patch));
     vs
+}
+
+fn yanked(vs: Vec<Version>, at: usize, why: &str) -> Vec<Version> {
+    let mut out: Vec<Version> = Vec::new();
+    let mut i: usize = 0;
+    for v in vs.iter() {
+        let mut w = version("0");
+        w.version = v.version.clone();
+        if i == at {
+            w.yank = bytes(why);
+        }
+        out.push(w);
+        i = i.saturating_add(1);
+    }
+    out
+}
+
+fn yank_cases(r: &mut Run) {
+    r.section("pure: a yanked version");
+    let m = listing("fx_yanked", yanked(versions(&["0.1.0", "0.2.0"]), 1, "Leaks <everything>."));
+    r.check(same(dep_snippet(&m).as_slice(), "bazel_dep(name = \"fx_yanked\", version = \"0.1.0\")"), "the newest version that stands is recommended");
+    let rows = version_rows(&m);
+    r.check(has(rows.as_slice(), "<tr class=\"yanked\"><td><s><code>0.2.0</code></s> <span class=\"pill yanked\">yanked</span></td><td>&ndash;</td>"), "its row is struck out, with no download link");
+    r.check(has(rows.as_slice(), "<td colspan=\"5\">Yanked: Leaks &lt;everything&gt;.<br>"), "and says why, escaped");
+    r.eq(count(rows.as_slice(), ">download</a>"), 1, "one link, for the version that stands");
+
+    r.check(has(rows.as_slice(), "<code>bazel mod deps --lockfile_mode=refresh</code>"), "its notice says how a lockfile learns of it");
+    let all = listing("fx_gone", yanked(versions(&["0.1.0"]), 0, "Broken."));
+    r.check(same(dep_snippet(&all).as_slice(), "# Every version of fx_gone has been yanked."), "nothing is recommended when all are yanked");
+    r.eq(count(version_rows(&all).as_slice(), ">download</a>"), 0, "and nothing is linked");
 }
 
 fn mirror_cases(r: &mut Run) {

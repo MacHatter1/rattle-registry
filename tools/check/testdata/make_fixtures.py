@@ -416,6 +416,26 @@ def cases(*, case_sensitive=True, raw_names=True):
             "https://fx.example/fx_a",
             "", None, 7, [here]]):
         yield "probe-homepage-%d" % i, linked(bad), home, std
+    def yanks(text):
+        body = '{"homepage": "https://github.com/%s", "versions": ["%s"], %s}' % (REPO, V, text)
+        return put("modules/%s/metadata.json" % M, body.encode())
+
+    def yanked(value):
+        return yanks('"yanked_versions": ' + value)
+
+    odd = "  FAIL fx_a: yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters or digits or more"
+    good = '{"%s": "Has a fault; use a later one."}' % V
+    yield "yank-shape", yanked('{"%s": null}' % V), odd, std
+    for i, bad in enumerate([
+            '{"%s": {}}' % V, '{"%s": ["a reason in words"]}' % V, '{"%s": 1234567890123}' % V,
+            '{"%s": "too short"}' % V, '{"%s": "- - - - - - - - - -"}' % V,
+            '{"9.9.9": "Has a fault; use a later one."}', '{"%s ": "Has a fault; use a later one."}' % V,
+            '{"%s": "Has a fault; use a later one.", "%s": "Has a fault; use a later one."}' % (V, V),
+            "[]", '["%s"]' % V, '"%s"' % V, "null"]):
+        yield "probe-yank-%d" % i, yanked(bad), odd, std
+    yield "probe-yank-member-twice", yanks('"yanked_versions": %s, "yanked_versions": {}' % good), odd, std
+    yield "probe-yank-none", yanked("{}"), None, std
+    yield "probe-yank-good", yanked(good), None, std
     yield "probe-homepage-missing", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"]}'), home, std
     yield "probe-homepage-folder", linked(here + "/tree/main/rt/fx_a"), None, std
     yield "probe-homepage-folder-plain", linked(here + "/tree/a+b/..c/D"), None, std

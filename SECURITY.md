@@ -168,7 +168,10 @@ either: change it to `AGENTS.md` in the repository, not only in the archive.
   main's. A finding that main's own data also has counts against it only if it
   is about something that it changes. No pull request, not even the owner's, may
   change the files of a version that is on `main`, except for the `url` in its
-  `source.json`. A module on `main` may only be changed by its `maintainers` in
+  `source.json`. Bazel's lockfile holds a hash of that file, so even this change
+  stops a project that has a lockfile, on a machine that hasn't cached the old
+  file, until the file's line is taken out of the lockfile. A module on `main`
+  may only be changed by its `maintainers` in
   `metadata.json`, the owner of its `repo`, and the registry's owner, and only
   the last may remove a version.
   The comment lists changes outside the data paths. A pull request from
@@ -304,6 +307,12 @@ GitHub's private vulnerability reporting on this repository
 <https://github.com/papaonlegs/rattle-registry/security/advisories/new>).
 For a first-party module, its own repository accepts private reports the same
 way. Published versions are never rewritten; a confirmed malicious version
-is yanked in its module's `metadata.json` and removed from the site, and its
-artifact's URL is reported to the host. If the problem is in Rattle itself,
-report it to the Rattle project instead.
+is yanked in its module's `metadata.json`, and its artifact's URL is reported
+to the host. The site strikes a yanked version out, says why and links no
+archive for it, and `install.sh` doesn't choose it.
+
+A yank doesn't reach a project whose `MODULE.bazel.lock` was written before it:
+Bazel goes on building the yanked version without saying so. To be told, run
+`bazel mod deps --lockfile_mode=refresh`.
+
+If the problem is in Rattle itself, report it to the Rattle project instead.

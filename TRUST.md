@@ -11,9 +11,9 @@ faith. For each entry, `tools/validate` checks that:
 * `source.json` has just the string fields `url`, `integrity` and optionally
   `strip_prefix`. Extra fields such as `patches`, `overlay`, `mirror_urls`,
   `archive_type` or `type` could change what Bazel builds.
-* the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
-  *worse* failure than a wrong one, because Bazel reports it as a download error
-  and sends whoever hits it looking at their network;
+* the integrity is a well-formed `sha256-<base64>` string: Bazel refuses a
+  malformed one (`Invalid SHA-256 SRI checksum`) for every consumer of the
+  version;
 * the url is exactly
   `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`, in plain
   letters, digits and `-` `.` `_` `+`, so which repository hosts the archive can't

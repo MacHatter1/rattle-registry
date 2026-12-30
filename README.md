@@ -25,7 +25,9 @@ complete copy).
 ## Use it
 
 Add the registry to your `.bazelrc` (keep the central registry too, for
-`rules_cc` and friends — the order is the lookup order):
+`rules_cc` and friends — the order is the lookup order, for each version by
+itself, so a dependency that asks for a version only the central registry has
+gets it from there):
 
 ```
 common --registry=https://rattle.onle.gs
@@ -93,7 +95,7 @@ and split in two:
 | [`tools/check`](tools/check) | every judgement the registry makes, as pure functions | `#![total]` — proved to terminate and never panic |
 | [`tools/scan`](tools/scan) | the malicious-code scan's rules, verdict and capability diff, as pure functions | `#![total]`, with the verdict, the capability diff and the path rules proved as contracts |
 | [`tools/validate`](tools/validate) | the IO shell: walks directories, reads files, prints lines | none — it cannot have any |
-| [`tools/ci`](tools/ci) | a standard-library Python copy of all three, which CI runs because a hosted runner cannot build Rattle | none — differentially tested against the Rattle tools, byte for byte |
+| [`tools/ci`](tools/ci) | a standard-library Python copy of all three, which CI runs because a hosted runner cannot build Rattle | none — differentially tested: on the fixtures and the listed versions it prints the same bytes as the Rattle tools |
 | [`tools/droplet-check`](tools/droplet-check) | Python that builds and runs the real `tools/validate` on the maintainers' build machine for every PR revision and push to `main`, and posts the `rattle-validate (droplet)` status | none — tested against recorded GitHub responses and a fake build machine |
 
 That split is forced, not stylistic. Rattle's `#[total]` means "it doesn't panic,
@@ -112,13 +114,15 @@ entry here is wrong, the validator does not build.
 **Release assets, not auto-generated tarballs.** GitHub's
 `/archive/refs/tags/*.tar.gz` URLs are not guaranteed byte-stable — recompression
 has changed their hashes before, which would break every pinned integrity at once.
-Entries here point at uploaded release assets, which are immutable.
+Entries here point at uploaded release assets. The releases that this repository publishes from 29 December 2026 on are
+immutable. An older one, or an author's where their repository doesn't make releases immutable, can still be replaced;
+the recorded integrity hash then refuses the new bytes.
 
 **Versions are never rewritten.** A published `modules/<name>/<version>/` is
 immutable; to fix a bad release, publish a new version and open an issue that asks
 for the old one to be yanked. The registry's owner then adds it to
-`yanked_versions` in `metadata.json`. Consumers pin integrity hashes, so editing a
-version in place breaks their builds rather than fixing anything.
+`yanked_versions` in `metadata.json`. Editing a version in place fixes nothing:
+a consumer with a `MODULE.bazel.lock` gets a checksum error, and one without takes the changed entry without a word.
 
 ## Download stats
 

@@ -229,7 +229,26 @@ def main(out):
             ("variable", "macro_rules! m { ($p:ident) => { $p::net::UdpSocket }; }\n"),
             ("two_variables", "macro_rules! m { ($a:ident, $b:ident) => { $a::$b::args() }; }\n"),
             ("variable_group", "macro_rules! m { ($p:ident) => { use $p::{net::UdpSocket}; }; }\n"),
-            ("variable_in_group", "macro_rules! m { ($($p:ident),*) => { use std::{$($p),*}; }; }\n")):
+            ("variable_in_group", "macro_rules! m { ($($p:ident),*) => { use std::{$($p),*}; }; }\n"),
+            ("form_a", "macro_rules! m { ($u:tt) => { $u std as s; } }\nm!(use);\n"),
+            ("form_b", "macro_rules! m { ($u:tt) => { $u crate std as s; } }\nm!(extern);\n"),
+            ("form_c", "macro_rules! m { ($c:tt) => { extern $c std as s; } }\nm!(crate);\n"),
+            ("form_d", "macro_rules! m { ($u:tt) => { $u ::std as s; } }\nm!(use);\n"),
+            ("form_e", "macro_rules! m { ($u:tt) => { $u {std as s}; } }\nm!(use);\n"),
+            ("form_f", "macro_rules! m { ($($u:tt)*) => { $($u)* std as s; } }\nm!(use);\n"),
+            ("form_g", "macro_rules! m { ($u:tt, $p:tt) => { $u $p as s; } }\nm!(use, std);\n"),
+            ("form_h", "macro_rules! m { ($($t:tt)*) => { $($t)* as s; } }\nm!(use std);\n"),
+            ("form_i", "macro_rules! m { ($u:tt $x:tt $p:tt) => { $u $p as s; } }\nm!(use x std);\n"),
+            ("form_j", "macro_rules! m { ($u:tt) => { $u {vec, std as s}; } }\nm!(use);\n"),
+            ("form_k", "macro_rules! m { ($p:ident) => { extern crate $p as s; } }\nm!(std);\n"),
+            ("form_l", "macro_rules! m { ($u:tt) => { $u std::os as o; } }\nm!(use);\n"),
+            ("form_m", "macro_rules! m { ($($t:tt),+) => { $($t),+ std as s; } }\nm!(use);\n"),
+            ("form_n", "macro_rules! n { ($d:tt $u:tt) => { macro_rules! k { ($d p:tt) => { $u $d p as s; }; } }; }\n"
+                       "n!($ use);\nk!(std);\n"),
+            ("form_o", "macro_rules! n { ($d:tt $u:tt) => { macro_rules! info { ($d p:tt) => { $u $d p as s; }; } }; }\n"
+                       "n!($ use);\ninfo!(std);\n"),
+            ("form_p", "macro_rules! n { ($d:tt $u:tt) => { macro_rules! info { ($d p:tt) => { $u {$d p as s}; }; } }; }\n"
+                       "n!($ use);\ninfo!(std);\n")):
         name = "fx_std_" + tag
         lib = "#![total]\n" + source
         cases.append({"name": "std " + tag, "fixtures": [write(name, "1.0.0", tar_bytes(name + "-1.0.0", base(name, "1.0.0", lib)))],
@@ -240,6 +259,14 @@ def main(out):
            "macro_rules! m { () => { use $crate::env::f; $crate::env::f() }; }\n"
            "use std::{self, vec::Vec as V, collections::{BTreeMap, BTreeSet}};\nuse std::prelude::*;\nuse std;\n"
            "use crate::os::Thing;\nuse super::*;\npub fn g<'a>(t: &'a u8) -> impl Sized + use<'a> { t }\n")
+    lib += ("macro_rules! c { ($x:expr) => { $x as u32 } }\n"
+            "macro_rules! d { ($($x:expr),*) => {{ $($x;)* std::mem::drop(1) }} }\n"
+            "macro_rules! e { ($n:ident) => { struct $n { std: f64, mean: f64 } } }\n"
+            "macro_rules! q { ($t:ident) => { impl $t { fn spread(std: f64) -> f64 { std } } } }\n"
+            "pub fn h(std: f64) { println!(\"{}\", std); assert!(std > 0.0); }\n"
+            "cfg_if! { if #[cfg(unix)] { use std::{collections::HashMap}; } }\n"
+            "pub fn j(std: f64) -> bool { while !(std > 1.0) {} if !(std > 0.0) { return !(std < 0.0); } true }\n"
+            "fn i(std: f64) { log::info!(\"{}\", std); let v = vec![std]; assert_eq!(format!(\"{}\", std), v.len()); }\n")
     cases.append({"name": "std by its own name", "fixtures": [write("fx_std_own", "1.0.0", tar_bytes("fx_std_own-1.0.0", base("fx_std_own", "1.0.0", lib)))],
                   "expect": [], "absent": every, "pass": True, "ci": True})
 
@@ -960,6 +987,30 @@ def main(out):
                              "build-execute:joined.bzl", "build-cc-deps:joined.bzl", "hatch-proved-false:joined.bzl",
                              "build-genrule:crlf.bzl"],
                   "ci": True})
+
+    # 8f. A dependency whose name isn't read in the plain form, a rule called through brackets, and `proved` with
+    # anything but a plain True.
+    f = base("fx_loose", "1.0.0")
+    deps = {"last": 'bazel_dep(version = "1.0", name = "x")\n', "single": "bazel_dep(name = 'x')\n",
+            "raw": 'bazel_dep(name = r"x")\n', "triple": 'bazel_dep(name = """x""")\n',
+            "sum": 'bazel_dep(name = "ratt" + "le")\n', "renamed": "d = bazel_dep\n"}
+    for stem, text in deps.items():
+        f[stem + ".MODULE.bazel"] = text
+    values = {"bracket": "(False)", "negated": "not True", "bound": "P", "both": "True and False",
+              "inside": "True in []", "outside": "True not in [True]"}
+    for stem, value in values.items():
+        f[stem + ".bzl"] = "rattle_library(name = 'l', proved = %s)\n" % value
+    f["build.bzl"] = "rattle_library(name = 'l', proves_on_build = P)\n"
+    f["keyed.bzl"] = 'rattle_library(name = "l", **{"proved": False})\n'
+    f["quoted.bzl"] = "rattle_library(name = 'l', **{'proves_on_build': P})\n"
+    f["called.bzl"] = ('(genrule)(name = "g")\n(repository_rule)(implementation = x)\n'
+                       '(module_extension)(implementation = x)\n')
+    f["fine.bzl"] = 'd = {"proved": True}\nproved = True\nx = 1\nif y.proved == True:\n    rattle_library(name = "l", proves_on_build = True)\n'
+    cases.append({"name": "looser forms", "fixtures": [write("fx_loose", "1.0.0", tar_bytes("fx_loose-1.0.0", f))],
+                  "expect": ["build-dep-unread:%s.MODULE.bazel" % stem for stem in deps]
+                  + ["hatch-proved-false:%s.bzl" % stem for stem in list(values) + ["build", "keyed", "quoted"]]
+                  + ["build-genrule:called.bzl", "build-repository-rule:called.bzl", "build-module-extension:called.bzl"],
+                  "absent": ["hatch-proved-false:fine.bzl"], "ci": True})
 
     # 8d. An artifact that is not there, and one that is not gzip.
     with open(os.path.join(out, "fx_notgz-1.0.0.tar.gz"), "wb") as fh:

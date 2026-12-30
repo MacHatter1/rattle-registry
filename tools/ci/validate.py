@@ -73,6 +73,21 @@ def source_is_plain(data):
         k in ("url", "integrity", "strip_prefix") and isinstance(v, str) for k, v in tree.items())
 
 
+def yanks_are_plain(data, versions):
+    """registry_check::yanks_are_plain: `yanked_versions` is absent, or one object that gives listed versions, each
+    once, a reason in words."""
+    tree = compat.json_or_none(data, pairs=True)
+    if not isinstance(tree, compat.Pairs):
+        return True
+    found = [value for name, value in tree if name == "yanked_versions"]
+    if len(found) > 1 or not all(isinstance(value, compat.Pairs) for value in found):
+        return False
+    keys = [name.encode() for value in found for name, _ in value]
+    return (len(set(keys)) == len(keys) and all(key in versions for key in keys)
+            and all(isinstance(why, str) and len(re.findall("[a-zA-Z0-9]", why)) >= 10
+                    for value in found for _, why in value))
+
+
 def parse_versions(data):
     tree = compat.json_or_none(data)
     if not isinstance(tree, dict):
@@ -703,6 +718,8 @@ def main(argv):
             report.fail(shown(module), "versions in metadata.json must be in Bazel's order, lowest first and each once: the site shows the last one as the newest")
         if not homepage_agrees(metadata, repo):
             report.fail(shown(module), "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment")
+        if versions is not None and not yanks_are_plain(metadata, versions):
+            report.fail(shown(module), "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters or digits or more")
         for v in on_disk:
             check_version(report, root, module, v, versions, covered, repo, artifacts)
 

@@ -25,10 +25,11 @@ import stats  # noqa: E402
 from countries import COUNTRIES  # noqa: E402
 
 
-# A row of the version table: the version, its mark if it is one of the mirrors
-# beside the author's own releases, and its download count. A page made without
+# A row of the version table, yanked or not: the version, its mark if it is one of
+# the mirrors beside the author's own releases, and its download count. A page made without
 # a database has a dash there; one made from a database has a number, 0 included.
-VERSION_ROW = (r'<tr><td><code>([^<]+)</code>( <span class="pill mirror">mirrored</span>)?</td><td><a [^>]*>download</a></td>'
+VERSION_ROW = (r'<tr(?: class="yanked")?><td>(?:<s>)?<code>([^<]+)</code>(?:</s>)?( <span class="pill mirror">mirrored</span>)?'
+               r'(?: <span class="pill yanked">yanked</span>)?</td><td>(?:<a [^>]*>download</a>|&ndash;)</td>'
                r'(?:<td class="caps">.*?</td>)?<td class="num">(\d+)</td>')
 
 
@@ -102,6 +103,10 @@ def main() -> int:
         check(sorted(shown) == sorted(listed), f"{name}: the page's version table has {shown}, the registry lists {listed}")
         marked, mirrors = sorted(v for v, mark, _ in counted if mark), marked_versions(entry, listed)
         check(marked == mirrors, f"{name}: the page marks {marked} as mirrored, the catalogue says {mirrors}")
+        yanked = metadata.get("yanked_versions")
+        yanked = sorted(v for v in listed if isinstance(yanked, dict) and v in yanked)
+        struck = sorted(re.findall(r'<tr class="yanked"><td><s><code>([^<]+)</code></s>', page))
+        check(struck == yanked, f"{name}: the page strikes out {struck}, the registry has yanked {yanked}")
         for version, _, n in counted:
             check(int(n) == w["versions"].get(version, 0), f"{name} {version}: {n} on the page, {w['versions'].get(version, 0)} in SQL")
 

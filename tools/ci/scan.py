@@ -82,9 +82,11 @@ DANGEROUS_FLAGS = [
 ]
 DANGEROUS_FLAG_PREFIXES = ["remote", "bes_", "experimental_remote"]
 
-# What a MODULE.bazel reaches without loading it, so only by its name. The name alone counts, whatever it is called
-# afterwards.
+# Names that count by themselves, however they are used and whatever they are called afterwards.
 BUILD_NAMES = [
+    ("genrule", "build-genrule"),
+    ("repository_rule", "build-repository-rule"),
+    ("module_extension", "build-module-extension"),
     ("use_extension", "build-extension-use"),
     ("use_repo_rule", "build-extension-use"),
     ("register_toolchains", "build-register-toolchains"),
@@ -93,15 +95,12 @@ BUILD_NAMES = [
 
 # Starlark calls that run or fetch something at build time.
 BUILD_CALLS = [
-    ("genrule", "build-genrule"),
     ("sh_binary", "build-sh"),
     ("sh_test", "build-sh"),
     ("sh_library", "build-sh"),
     ("run_shell", "build-run-shell"),
     ("actions.run", "build-actions-run"),
     ("execute", "build-execute"),
-    ("repository_rule", "build-repository-rule"),
-    ("module_extension", "build-module-extension"),
     ("download", "build-download"),
     ("download_and_extract", "build-download"),
     ("local_path_override", "build-local-path"),
@@ -1266,8 +1265,28 @@ def list_value(sq, key):
     return False
 
 
-def flag_false(sq, key):
-    return occurs_after(sq, key + b"=False", 0)
+def plainly_true(rest):
+    """Does this squeezed text start with a value that is `True` and nothing else?"""
+    if not rest.startswith(b"True"):
+        return False
+    if len(rest) == 4 or rest[4] in b",)]}":
+        return True
+    after = rest[5:]
+    return rest[4] == 32 and not any(after.startswith(w) and not (len(after) > len(w) and is_ident(after[len(w)]))
+                                     for w in (b"and", b"or", b"if", b"in", b"not"))
+
+
+def not_true(sq, key):
+    """Some `key=`, or `key` in quotes before a `:`, whose value is not plainly `True`."""
+    for needle in (key + b"=", b'"' + key + b'":', b"'" + key + b"':"):
+        at = sq.find(needle)
+        while at >= 0:
+            prev = sq[at - 1] if at > 0 and needle.startswith(key) else 32
+            rest = sq[at + len(needle):]
+            if not is_ident(prev) and not rest.startswith(b"=") and not plainly_true(rest):
+                return True
+            at = sq.find(needle, at + 1)
+    return False
 
 
 def bazel_deps(sq):
@@ -1285,6 +1304,22 @@ def bazel_deps(sq):
         # a call, and its "name" then runs over a real one.
         at = sq.find(needle, at + 1)
     return out
+
+
+def deps_unread(stripped):
+    """Is there a `bazel_dep` whose name `bazel_deps` can't be said to have read: more of that word than calls with a
+    name first, in double quotes, that ends where the value ends?"""
+    sq = squeeze_code(stripped)
+    needle = b'bazel_dep(name="'
+    plain = 0
+    at = sq.find(needle)
+    while at >= 0:
+        prev = sq[at - 1] if at > 0 else 32
+        end = sq.find(b'"', at + len(needle))
+        if not is_ident(prev) and end > at + len(needle) and sq[end + 1:end + 2] in (b",", b")"):
+            plain += 1
+        at = sq.find(needle, at + 1)
+    return plain != words(stripped).count(b"bazel_dep")
 
 
 def bazelrc_findings(data):
@@ -1525,11 +1560,22 @@ def call_value(call, key):
 STD_REACH = (b"fs", b"net", b"process", b"env", b"io", b"os", b"signal")
 
 
+# Macros of the standard library and of logging, which take values: a `std` given to one is a value.
+VALUE_MACROS = (b"print", b"println", b"eprint", b"eprintln", b"format", b"format_args", b"write", b"writeln",
+                b"panic", b"unreachable", b"assert", b"assert_eq", b"assert_ne", b"debug_assert", b"debug_assert_eq",
+                b"debug_assert_ne", b"vec", b"dbg", b"trace", b"debug", b"info", b"warn", b"error")
+
+
+# Words an expression can follow, as in `if !(..)`, which is no macro call.
+EXPRESSION_WORDS = (b"if", b"while", b"return", b"match", b"in", b"else", b"break", b"yield")
+
+
 def renamed_std(toks):
     """Can a path to IO be written here without `std::` in front? True where a
     `use` item renames `std`, names `std::os` or `std::os::unix`, or takes all
     of one of the three with `*`, and where a macro's variable stands for part
-    of such a path. The other names are not followed."""
+    of such a path, and for some forms within macros. The other names are not
+    followed."""
     marks = [None if string else text for string, text in toks]
 
     def at(i):
@@ -1548,10 +1594,77 @@ def renamed_std(toks):
             return 2
         return 3 if (seen, word) == (2, b"unix") else 0
 
+    def name(mark):
+        return mark is not None and (mark[:1].isalpha() or mark[:1] == b"_" or mark[:1] >= b"\x80")
+
+    def bare(i):
+        """`std` not followed by an ordinary name."""
+        if at(i) != b"std" or at(i - 1) == b"$":
+            return False
+        if path(i + 1):
+            return at(i + 3) != b"{" and not (name(at(i + 3)) and at(i + 3) != b"os")
+        return at(i + 1) != b":"
+
     # Inside a `use` item: what stood before each open `{`, the path now read,
     # and whether it has ended in a name or `*` that is bound as it stands.
     groups, using, seen, leaf = [], False, 0, False
+    # Tokens after a macro variable: 1 `$`, 2 the variable, 3 a list in braces.
+    after, depth = 0, 0
+    second = False  # within another variable that follows one
+    # Open brackets: [macro name, repetition, keyword, bare `std`, bare `std` not given to a value macro].
+    opened, closed = [], False
     for i, mark in enumerate(marks):
+        if second and not (mark == b"$" or (name(mark) and mark != b"as")):
+            if mark == b"as" or (path(i) and at(i + 2) in STD_REACH):
+                return True
+            second = False
+        if closed:  # just after `$( ... )`: the `*`, or what separates the repeats
+            if mark in (b"*", b"+", b"?"):
+                after, closed = 2, False
+                continue
+            closed = at(i + 1) in (b"*", b"+")
+            if closed:
+                continue
+        if after == 1:
+            after = 2
+        elif after == 2:
+            if bare(i):
+                return True
+            second |= mark == b"$" and at(i + 1) != b"crate"
+            if mark == b"{":
+                after, depth = 3, 1
+            elif mark not in (b"crate", b":"):
+                after = 0
+        elif after == 3:
+            if bare(i):
+                return True
+            second |= mark == b"$" and at(i + 1) != b"crate"
+            if mark in (b"{", b"}"):
+                depth += 1 if mark == b"{" else -1
+                after = 3 if depth else 0
+            elif not (name(mark) or mark in (b",", b":", b"*")):
+                after = 0
+        if mark == b"$" and at(i + 1) != b"crate":
+            after = 1
+            if at(i - 1) == b"crate" and at(i - 2) == b"extern":
+                return True
+        if mark in (b"(", b"[", b"{"):
+            macro = at(i - 2) if at(i - 1) == b"!" and name(at(i - 2)) else None
+            opened.append([macro, at(i - 1) == b"$", False, False, False])
+        elif mark in (b")", b"]", b"}") and opened:
+            macro, repeated, key, std, alone = opened.pop()
+            value = macro in VALUE_MACROS
+            if macro is not None and ((key and std) or (alone and not value and macro not in EXPRESSION_WORDS)):
+                return True
+            if opened:
+                opened[-1][2] |= key
+                opened[-1][3] |= std
+                opened[-1][4] |= alone and not value
+            closed = repeated
+        if opened:
+            opened[-1][2] |= mark in (b"use", b"extern", b"$") or (mark == b"crate" and not path(i + 1))
+            opened[-1][3] |= bare(i)
+            opened[-1][4] |= bare(i)
         if mark == b"$" and at(i + 1) != b"crate":
             if using:
                 return True
@@ -1984,13 +2097,15 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 d = dep.decode("utf-8", "surrogateescape")
                 if d != "rattle" and d not in known_modules and d not in bcr:
                     v.findings.add(ident("build-dep-external", d))
+            if folded(rel).endswith(b"module.bazel") and deps_unread(st):
+                v.findings.add(ident("build-dep-unread", rs))
             if list_value(sq, b"axioms"):
                 v.findings.add(ident("hatch-axioms", rs))
                 v.hatches.add("hatch-axioms")
             if list_value(sq, b"unproved") or list_value(sq, b"unproved_tests"):
                 v.findings.add(ident("hatch-unproved", rs))
                 v.hatches.add("hatch-unproved")
-            if flag_false(sq, b"proved") or flag_false(sq, b"proves_on_build"):
+            if not_true(sq, b"proved") or not_true(sq, b"proves_on_build"):
                 v.findings.add(ident("hatch-proved-false", rs))
                 v.hatches.add("hatch-proved-false")
         if is_bazelrc(rel):

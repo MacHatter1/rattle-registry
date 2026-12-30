@@ -2231,9 +2231,9 @@ class EndToEnd(unittest.TestCase):
         # main's own data goes too, so what main already fails is not blamed on the pull request
         self.assertEqual(sorted(members(sent["baseline.tar"])), ["bazel_registry.json", "modules/m/metadata.json",
                                                                  "security/allowlist.json", "site/catalog.json"])
-        # pending, then the verdict, on the PR's head
+        # waiting, running, then the verdict, on the PR's head
         self.assertEqual([s[:2] for s in self.gh.statuses() if s[0] == self.head[:7]],
-                         [(self.head[:7], "pending"), (self.head[:7], "failure")])
+                         [(self.head[:7], "pending"), (self.head[:7], "pending"), (self.head[:7], "failure")])
         posts = [b for m, p, b in self.gh.writes if p.endswith("/issues/3/comments")]
         self.assertEqual(len(posts), 1)
         body = posts[0]["body"]
@@ -2526,7 +2526,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([p.get("pr/2") for p in polls], ["success"] + [None] * dc.BURST_TRIES)
             self.assertEqual(tried, [dc.FETCH_TIME] * dc.BURST_TRIES)
             # GitHub has heard of it once, and a run that has nothing new to say is no failure.
-            self.assertEqual([b["state"] for _, path, b in self.gh.writes if path.endswith("/statuses/" + self.head)], ["error"])
+            self.assertEqual([b["state"] for _, path, b in self.gh.writes if path.endswith("/statuses/" + self.head)], ["pending", "error"])
             quiet = self.checker(d)
             self.assertEqual((quiet.run(), quiet.broke), ({"pr/3": "waiting"}, False))
             self.assertEqual(dc.previous(self.db, "pr/3", self.head),
@@ -3377,7 +3377,7 @@ class Merging(unittest.TestCase):
         self.branch("owner")
         tools = {"tools/validate/BUILD.bazel": "# new tools\n"}
         self.commit("tools", tools)
-        self.assertEqual(self.check(owner=True)[:2], ("success", "PASS: 46 checks, PR's own tools, with notes"))
+        self.assertEqual(self.check(owner=True)[:2], ("success", "PASS: 46 checks, PR's own tools, with notes; changes 1 file outside the data"))
         self.commit("and a published version", {"modules/dep/1.0.0/MODULE.bazel": "module(name = 'dep', version = '1')\n"})
         state, desc, body = self.check(owner=True)
         self.assertEqual((state, desc), ("failure", "FAILED: it changes what main has published"))
@@ -3409,7 +3409,7 @@ class Merging(unittest.TestCase):
         self.assertIn("**Notes**\n\n- **It removes `dep@1.0.0`, which main has published.** Whoever uses it", body)
         self.commit("tools too", {"tools/validate/BUILD.bazel": "# new tools\n"})
         state, desc, body = self.check(owner=True)
-        self.assertEqual((state, desc), ("success", "removes dep@1.0.0; PASS: 46 checks, PR's own tools, with notes"))
+        self.assertEqual((state, desc), ("success", "removes dep@1.0.0; PASS: 46 checks, PR's own tools, with notes; changes 1 file outside the data"))
         self.assertIn("- **It removes `dep@1.0.0`, which main has published.** Whoever uses it", body)
         # Nobody else can, nor change the tools with it.
         state, desc, body = self.check()
@@ -3499,7 +3499,7 @@ class Merging(unittest.TestCase):
         self.branch("pull")
         self.commit("a fix", {"README.md": "x", "MODULES.md": "x"})
         state, desc, body = self.check()
-        self.assertEqual((state, desc), ("success", "0 modules: 0 problems, 0 disclosures needed"))
+        self.assertEqual((state, desc), ("success", "0 modules: 0 problems, 0 disclosures needed; changes 1 file outside the data"))
         self.assertIn("**Notes**\n\n- %s\n" % BESIDE % ("1 file", "`README.md`"), body)
         self.commit("a module, and what visitors run", {"modules/new/metadata.json": '{"versions": []}\n', "site/install.sh": "x"})
         state, desc, body = self.check()
@@ -3507,11 +3507,11 @@ class Merging(unittest.TestCase):
         self.assertIn("to a maintainer.\n\n- %s Changes to modules" % BESIDE % ("2 files", "`site/install.sh`, `README.md`"), body)
         # For the owner it is a note, with main's tools and with other ones.
         state, desc, body = self.check(owner=True)
-        self.assertEqual((state, desc), ("success", "1 module: 0 problems, 0 disclosures needed"))
+        self.assertEqual((state, desc), ("success", "1 module: 0 problems, 0 disclosures needed; changes 2 files outside the data"))
         self.assertIn("- %s\n" % BESIDE % ("2 files", "`site/install.sh`, `README.md`"), body)
         self.commit("the checks themselves", {".github/workflows/ci.yml": "x", "tools/validate/BUILD.bazel": "x"})
         state, desc, body = self.check(owner=True)
-        self.assertEqual((state, desc), ("success", "PASS: 46 checks, PR's own tools, with notes"))
+        self.assertEqual((state, desc), ("success", "PASS: 46 checks, PR's own tools, with notes; changes 4 files outside the data, 1 run by CI"))
         self.assertIn("- %s The checks on GitHub ran with this pull request's own version of their code" % BESIDE % (
             "4 files", "`.github/workflows/ci.yml`, `site/install.sh`, `tools/validate/BUILD.bazel`, `README.md`"), body)
 
@@ -3580,7 +3580,7 @@ class Merging(unittest.TestCase):
                             "security/allowlist.json": json.dumps({"entries": [entry("new", "1", "cap-net", "an HTTP client")]})})
         self.droplet.result["runs"] = [failing_run("scan new@1: caps=net unconfined=1 partial=0\n  allowed new@1 cap-net\n")]
         state, desc, body = self.check()
-        self.assertEqual((state, desc), ("success", "1 module: 0 problems, 0 disclosures needed"))
+        self.assertEqual((state, desc), ("success", "1 module: 0 problems, 0 disclosures needed; accepts findings itself"))
         self.assertIn("**Notes**\n\n- It accepts `new@1 cap-net` itself, for this reason: `an HTTP client`\n", body)
 
     def test_what_a_merge_undoes_counts_though_the_diff_does_not_show_it(self):
