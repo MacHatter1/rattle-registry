@@ -40,6 +40,8 @@ MARK = re.compile(rb"#!\[\s*(total|never_panics|never_overflows)\b")
 TEXT = re.compile(rb'''//[^\n]*|/\*.*?\*/|\bb?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])\'''', re.DOTALL)
 # A target counts only if Rattle's own rules file, in the toolchain's repository, is where its rule is defined.
 RATTLE_RULES = re.compile(r"/(?:(?!/external/).)*/external/rattle\+/bazel/rules\.bzl:\d+:\d+: <toplevel>\Z")
+# A step of the macros that made a target, when it is Rattle's own `rattle_test`: another macro may have that name.
+RATTLE_TEST = re.compile(RATTLE_RULES.pattern.replace("<toplevel>", "rattle_test"))
 CAPABILITIES = ("unsafe", "dialect")
 MAX_ARCHIVE = 64 << 20
 BUILD_TIME = 80 * 60
@@ -201,10 +203,10 @@ LEFT_OUT = {"tests", "test", "testdata", "examples", "benches"}
 
 def built_targets(lines):
     """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, from a query's
-    `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers) and those in
-    test and example folders are left out, unless a kept one needs them, over any number of rules: what is built for a
-    target counts with it. `partly`: the target leaves modules out of its proof."""
-    out, needs, kept = [], {}, []
+    `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers), the programs
+    of `rattle_test` and those in test and example folders are left out, unless a kept one needs them, over any number
+    of rules: what is built for a target counts with it. `partly`: the target leaves modules out of its proof."""
+    out, needs, tests, kept = [], {}, {}, []
     for line in lines:
         item = json.loads(line)
         rule = item.get("rule") or {}
@@ -216,7 +218,9 @@ def built_targets(lines):
             continue
         attributes = {a["name"]: a for a in rule.get("attribute", [])}
         folders = rule["name"].partition("//")[2].partition(":")[0].split("/")
-        if "manual" not in attributes.get("tags", {}).get("stringListValue", []) and not LEFT_OUT.intersection(folders):
+        tests[rule["name"]] = attributes.get("with_tests", {}).get("stringValue")
+        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not LEFT_OUT.intersection(folders)
+                and not any(RATTLE_TEST.match(step) for step in rule.get("instantiationStack", []))):
             kept.append(rule["name"])
         proved = all(attributes.get(a, {}).get("booleanValue") is True for a in ("proved", "proves_on_build"))
         sources = list(attributes.get("srcs", {}).get("stringListValue", []))
@@ -228,8 +232,8 @@ def built_targets(lines):
     while kept:
         above = kept.pop()
         for label in needs.get(above, []):
-            # Rattle's library names its own test build as an input; that one isn't built for a user.
-            if label not in reached and label != above + ".tests":
+            # A crate names its own test build as an input; that one isn't built for a user.
+            if label not in reached and label != tests.get(above):
                 reached.add(label)
                 kept.append(label)
     return [t for t in out if t[0] in reached]
@@ -293,7 +297,7 @@ def measure(work, settings, name, user=None):
     if code != 0:
         raise RuntimeError("the toolchain doesn't load here:\n" + tail(errors, 20))
     code, said, errors = bazel(work, settings, "query", "--output=streamed_jsonproto", "--proto:definition_stack",
-                               'kind(" rule$", @%s//...)' % name, timeout=600, user=user)
+                               "--proto:instantiation_stack", 'kind(" rule$", @%s//...)' % name, timeout=600, user=user)
     targets = built_targets(said.splitlines()) if code == 0 else []
     if code != 0 or not targets:
         return targets, code or 1, errors if code != 0 else "no library or program of Rattle's rules found"
@@ -376,6 +380,14 @@ SELFTEST = {
     "good/loose/lib.rt": _CONTRACT % "x",
     "good/testdata/off/BUILD.bazel": _library_build("off", "    proved = False,\n"),
     "good/testdata/off/lib.rt": _CONTRACT % "x",
+    # What `rattle_test` makes serves only tests; a module's own macro of that name hides nothing.
+    "good/tested/BUILD.bazel": _library_build("tested") + 'load("@rattle//bazel:rules.bzl", "rattle_test")\n\n'
+                               'rattle_test(\n    name = "tested_test",\n    crate = ":tested",\n    proved = False,\n)\n',
+    "good/tested/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
+    "good/namesake/BUILD.bazel": 'load(":defs.bzl", "rattle_test")\n\nrattle_test(name = "namesake")\n',
+    "good/namesake/defs.bzl": 'load("@rattle//bazel:rules.bzl", "rattle_library")\n\ndef rattle_test(name):\n'
+                              '    rattle_library(name = name, root = "lib.rt", srcs = ["lib.rt"], proved = False)\n',
+    "good/namesake/lib.rt": _CONTRACT % "x",
     "good/examples/alone/BUILD.bazel": _library_build("alone", "    proved = False,\n"),
     "good/examples/alone/lib.rt": _CONTRACT % "x",
     "wrong/MODULE.bazel": 'module(name = "proofs_selftest_wrong", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
@@ -404,7 +416,8 @@ def selftest(toolchain, work, disk_cache=None):
     expected = {"proved:proved": (True, False), "unproved:unproved": (False, False), "later:later": (False, False),
                 "partly:partly": (True, True), "reaches:reaches": (True, False),
                 "testdata/helper:helper": (True, False), "loose:loose": (False, False),
-                "testdata/off:off": (False, False)}
+                "testdata/off:off": (False, False), "tested:tested": (True, False),
+                "namesake:namesake": (False, False)}
     if code != 0 or seen != expected:
         raise AssertionError("the self-test saw %s, build exit %s\n%s" % (seen, code, tail(errors, 30)))
     for label, proved, sources, partly in targets:

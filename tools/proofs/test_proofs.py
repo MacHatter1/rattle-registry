@@ -109,12 +109,14 @@ class Claims(unittest.TestCase):
 
 
 def rule(name, stack=("/b/external/rattle+/bazel/rules.bzl:343:16: <toplevel>",), proved=True, later=False, tags=(),
-         unproved=(), needs=()):
+         unproved=(), needs=(), made=(), with_tests=None):
     attributes = [{"name": "proved", "booleanValue": proved}, {"name": "proves_on_build", "booleanValue": not later},
                   {"name": "tags", "stringListValue": list(tags)}, {"name": "unproved", "stringListValue": list(unproved)},
-                  {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"}]
+                  {"name": "srcs", "stringListValue": ["@a//p:x.rt"]}, {"name": "root", "stringValue": "@a//:r.rt"},
+                  {"name": "with_tests", "stringValue": with_tests}]
     return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": "_library", "definitionStack": list(stack),
-                                               "attribute": attributes, "ruleInput": list(needs)}})
+                                               "attribute": attributes, "ruleInput": list(needs),
+                                               "instantiationStack": list(made)}})
 
 
 class Targets(unittest.TestCase):
@@ -138,12 +140,27 @@ class Targets(unittest.TestCase):
     def test_keeps_what_a_kept_target_needs_over_several_steps(self):
         alias = json.dumps({"type": "RULE", "rule": {"name": "@a//:via", "ruleClass": "alias",
                                                      "ruleInput": ["@a//testdata:helper"]}})
-        lines = [rule("@a//:a", needs=["@a//:via", "@a//:r.rt", "@a//:a.tests"]), rule("@a//:a.tests", tags=["manual"]), alias,
+        lines = [rule("@a//:a", needs=["@a//:via", "@a//:r.rt", "@a//:a.tests"], with_tests="@a//:a.tests"),
+                 rule("@a//:a.tests", tags=["manual"]), alias,
                  rule("@a//testdata:helper", proved=False, needs=["@a//tests:deeper"]),
                  rule("@a//tests:deeper", tags=["manual"]), rule("@a//tests:alone", proved=False),
                  rule("@a//:hand", tags=["manual"], needs=["@a//examples:e"]), rule("@a//examples:e")]
         self.assertEqual([(t[0], t[1]) for t in proofs.built_targets(lines)],
                          [("@a//:a", True), ("@a//testdata:helper", False), ("@a//tests:deeper", True)])
+
+    def test_leaves_out_what_rattles_own_rattle_test_made(self):
+        ours = ["a/BUILD.bazel:9:12: <toplevel>", "/b/external/rattle+/bazel/rules.bzl:536:13: rattle_test",
+                "/b/external/rattle+/bazel/rules.bzl:521:18: _harness"]
+        theirs = ["a/BUILD.bazel:3:1: <toplevel>", "/b/external/a+/defs.bzl:2:1: rattle_test"]
+        nested = ["/b/external/a+/external/rattle+/bazel/rules.bzl:1:1: rattle_test"]
+        lines = [rule("@a//:lib", with_tests="@a//:lib.tests", needs=["@a//:lib.tests"]),
+                 rule("@a//:lib.tests", tags=["manual"]),
+                 rule("@a//:t_harness", made=ours, proved=False, needs=["@a//:lib.tests"]),
+                 rule("@a//:namesake", made=theirs, proved=False), rule("@a//:nested", made=nested),
+                 rule("@a//:needed", made=ours), rule("@a//:user", needs=["@a//:needed", "@a//:user.tests"]),
+                 rule("@a//:user.tests", tags=["manual"])]
+        self.assertEqual([t[0] for t in proofs.built_targets(lines)],
+                         ["@a//:lib", "@a//:namesake", "@a//:nested", "@a//:needed", "@a//:user", "@a//:user.tests"])
 
     def test_a_label_of_the_module_is_a_path_in_it(self):
         self.assertEqual(proofs.source_path("@a//p/q:x.rt", "a"), "p/q/x.rt")
