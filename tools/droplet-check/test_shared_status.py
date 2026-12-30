@@ -193,6 +193,14 @@ class SharedStatus(unittest.TestCase):
         self.poll()
         self.visible("success", 4)
 
+    def test_a_new_head_is_pending_before_anything_is_checked(self):
+        self.gh.open_prs(3)
+        self.moves_while_planning(3)  # the check is put off, so only the start of the poll can have said anything
+        self.assertEqual(self.poll(), ["pending"])
+        self.visible("pending")
+        self.assertEqual(self.gh.visible[self.head]["description"], "waiting for the Rattle validator")
+        self.assertEqual(self.poll(), [])  # it is said once
+
     def test_error_beats_missing_and_failure_beats_error(self):
         self.repo.droplet.up = False
         self.poll(only="3")
@@ -308,7 +316,7 @@ class SharedStatus(unittest.TestCase):
                 self.assertEqual(self.poll(only="3"), [])
                 self.assertIsNone(dc.previous(self.repo.db, "pr/3", self.head))
                 self.assertEqual(self.asked.count(("rev-list", "main")), 1)
-        self.assertEqual(self.poll(1, only="3"), ["pending", "success"])
+        self.assertEqual(self.poll(1, only="3"), ["pending", "pending", "success"])
 
     def two_heads(self):
         """The second pull request has a commit more."""
@@ -444,7 +452,7 @@ class SharedStatus(unittest.TestCase):
     def test_an_outage_is_said_until_there_is_a_verdict(self):
         self.gh.open_prs(3)
         self.repo.droplet.up = False
-        self.assertEqual(self.poll(), ["error"])
+        self.assertEqual(self.poll(), ["pending", "error"])
         self.assertEqual(self.poll(), [])
         self.repo.droplet.up = True
         self.assertEqual(self.poll(1), ["success"])
@@ -565,6 +573,47 @@ class SharedStatus(unittest.TestCase):
         self.assertEqual(self.poll(recheck="4"), [])
         self.assertIn("success", self.poll(only="main"))
         self.visible("success")
+
+
+    def two_to_check(self, during):
+        """A second head for pull request 4, and `during` run while the first of the two items is checked."""
+        tree = fixtures.git("rev-parse", "%s^{tree}" % self.head, cwd=self.repo.up)
+        second = fixtures.git("commit-tree", tree, "-p", self.head, "-m", "again", cwd=self.repo.up)
+        fixtures.git("update-ref", "refs/pull/4/head", second, cwd=self.repo.up)
+        self.gh.prs[4]["head"]["sha"] = second
+        said, verdict = [], self.validator.side_effect
+
+        def check(*args, **more):
+            said.append([sha for sha, _ in self.gh.sent])
+            if len(said) == 1:
+                during()
+            return verdict(*args, **more) if verdict else unittest.mock.DEFAULT
+        self.validator.side_effect = check
+        return second, said
+
+    def test_a_head_pushed_during_a_check_is_pending_before_the_next_one(self):
+        pushed, listing = "e" * 40, policy.ROOT + "/pulls?state=open"
+
+        def push():
+            new = copy.deepcopy(self.gh.prs[3])
+            new["number"], new["head"]["sha"] = 5, pushed
+            self.gh.responses[listing] = self.gh.responses[listing] + [new]
+        said = self.two_to_check(push)[1]
+        self.poll(2)
+        self.assertNotIn(pushed, said[0])
+        self.assertIn(pushed, said[1])
+        self.assertEqual([(b["state"], b["description"]) for sha, b in self.gh.sent if sha == pushed],
+                         [("pending", "waiting for the Rattle validator")])
+
+    def test_a_list_that_cannot_be_read_between_two_checks_changes_neither(self):
+        def spoil():
+            self.gh.responses[policy.ROOT + "/pulls?state=open"] = [{}]
+        second, said = self.two_to_check(spoil)
+        self.poll(2)
+        self.assertEqual(len(said), 2)
+        for sha in (self.head, second):
+            self.assertIn(self.gh.visible[sha]["state"], ("success", "failure"), self.repo.logs)
+        self.assertIn("new heads: status still due (KeyError)", self.repo.logs)
 
 
 if __name__ == "__main__":

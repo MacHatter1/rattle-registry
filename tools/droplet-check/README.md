@@ -120,7 +120,9 @@ is not running what it claims to.
 
 ## What it reports
 
-* The **commit status** `rattle-validate (droplet)` is `pending` while the check
+* The **commit status** `rattle-validate (droplet)` is `pending` from the first
+  poll that sees a new head, also while it waits its turn (a poll looks for new
+  heads again between two items), and while the check
   runs, then `success`, `failure` or `error` with a short description. A merged
   validator run that fails only on main's own problems goes back to `pending`
   (below).

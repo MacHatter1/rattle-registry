@@ -2983,6 +2983,18 @@ class Checker:
             members = self._members[sha]
             last = self.last_status(sha)
             owners = ",".join(sorted(members))
+            if not last and not any(previous(self.db, t, sha) for t in members):
+                # A new head: say at once that it waits for its turn.
+                target = next((t for t in members if t in heads), None)
+                if target:
+                    try:
+                        self.publish(target, sha, "pending", "waiting for the Rattle validator")
+                    except sqlite3.Error:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        self.log("%s: status still due (%s)" % (sha[:7], type(e).__name__))
+                        self.broke = True
+                continue
             if len(members) > 1:
                 if last == (owners, self.shared_state(sha)[0]):
                     continue
@@ -3006,6 +3018,26 @@ class Checker:
                     except Exception as e:  # noqa: BLE001
                         self.log("%s: status still due (%s)" % (sha[:7], type(e).__name__))
                         self.broke = True
+
+    def new_heads(self, only):
+        """Heads pushed while an item ran are said to be waiting before the next one begins. What goes wrong here
+        leaves the rest of the poll, and every verdict, as it is."""
+        if self.dry_run:
+            return
+        try:
+            found = {}
+            for p in self.gh.pages("repos/%s/pulls?state=open" % REPO):
+                found.setdefault(p["head"]["sha"], {})["pr/%d" % p["number"]] = p["number"]
+            for sha, targets in found.items():
+                if sha in self._members or self.on_main(sha) is not False or self.last_status(sha):
+                    continue  # known when the poll began, on main, or said already
+                selected = sorted(t for t, n in targets.items() if only in (None, str(n)))
+                if selected and not any(previous(self.db, t, sha) for t in targets):
+                    self._members[sha] = set(targets)
+                    self.publish(selected[0], sha, "pending", "waiting for the Rattle validator")
+        except Exception as e:  # noqa: BLE001
+            self.log("new heads: status still due (%s)" % type(e).__name__)
+            self.broke = True
 
     def comment(self, pr, sha, body, create):
         """Use the cached ID, or find our own report. A missing reply need not mean a missing write."""
@@ -3720,6 +3752,8 @@ class Checker:
             if time.monotonic() - began > RUN_TIME:
                 self.log("%d left for the next run" % (len(todo) - k))
                 break
+            if k:
+                self.new_heads(only)
             sha = item if target == "main" else item["head"]["sha"]
             try:
                 r = self.check(target, item, main, offline, (target, sha) in forced)

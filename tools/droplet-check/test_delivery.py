@@ -179,7 +179,7 @@ class Delivery(unittest.TestCase):
         self.gh.refuse.clear()
         self.poll()
         self.assertEqual(self.gh.writes, [("POST", 3), ("PATCH", 3)])
-        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending", "failure"])
+        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending", "pending", "failure"])
         self.assertEqual(self.box.run.call_count, 1)
 
     def test_transient_patch_and_deleted_comment(self):
@@ -504,11 +504,11 @@ class Delivery(unittest.TestCase):
         self.box.run.return_value = None
         self.gh.refuse.add(dc.UNREACHABLE)
         self.assertEqual(self.poll(), {"pr/3": "unreachable"})
-        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending"])
+        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending", "pending"])  # waiting, running
         self.gh.refuse.clear()
         for _ in range(dc.BURST_TRIES + 1):
             self.assertEqual(self.poll(), {"pr/3": "unreachable"})
-        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending", "error"])
+        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending", "pending", "error"])
         self.assertEqual(dc.previous(self.db, "pr/3", HEAD), ("error", dc.UNREACHABLE, 0))
 
     def test_deferred_head_cannot_exceed_its_attempt_limit_after_it_moves(self):
@@ -608,7 +608,9 @@ class Delivery(unittest.TestCase):
         self.mirror.rev.side_effect = lambda ref: NEXT if ref == "refs/pull/3" else MAIN
         self.poll()
         self.assertIsNone(dc.previous(self.db, "pr/3", HEAD))
-        self.assertEqual(self.gh.statuses, [])
+        # Only that a new head is waiting, said before it was seen to have moved.
+        self.assertEqual([(sha, b["state"], b["description"]) for sha, b in self.gh.statuses],
+                         [(HEAD, "pending", "waiting for the Rattle validator")])
         self.assertFalse(self.box.run.called)
 
     def test_an_old_main_sha_stays_eligible_after_both_heads_move(self):
@@ -713,7 +715,7 @@ class Delivery(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         # The try that was paid for counts, without its verdict.
         self.assertEqual(dc.previous(self.db, "main", MAIN), ("error", dc.STARTED, 1))
-        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending"])
+        self.assertEqual([b["state"] for _, b in self.gh.statuses], ["pending", "pending"])
 
 
 if __name__ == "__main__":
