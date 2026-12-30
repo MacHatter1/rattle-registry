@@ -3282,6 +3282,12 @@
       "reason": "proved = False on the //experiments/timing programs, which exist to have their machine code looked at. Nothing in the library uses them."
     },
     {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:experiments/bench/BUILD.bazel",
+      "reason": "proved = proved over a list whose one entry is (\"bench\", False): the //experiments/bench measuring program is built without proofs. Nothing in the library uses it."
+    },
+    {
       "module": "rattle_service",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",
