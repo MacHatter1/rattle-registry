@@ -575,5 +575,46 @@ class SharedStatus(unittest.TestCase):
         self.visible("success")
 
 
+    def two_to_check(self, during):
+        """A second head for pull request 4, and `during` run while the first of the two items is checked."""
+        tree = fixtures.git("rev-parse", "%s^{tree}" % self.head, cwd=self.repo.up)
+        second = fixtures.git("commit-tree", tree, "-p", self.head, "-m", "again", cwd=self.repo.up)
+        fixtures.git("update-ref", "refs/pull/4/head", second, cwd=self.repo.up)
+        self.gh.prs[4]["head"]["sha"] = second
+        said, verdict = [], self.validator.side_effect
+
+        def check(*args, **more):
+            said.append([sha for sha, _ in self.gh.sent])
+            if len(said) == 1:
+                during()
+            return verdict(*args, **more) if verdict else unittest.mock.DEFAULT
+        self.validator.side_effect = check
+        return second, said
+
+    def test_a_head_pushed_during_a_check_is_pending_before_the_next_one(self):
+        pushed, listing = "e" * 40, policy.ROOT + "/pulls?state=open"
+
+        def push():
+            new = copy.deepcopy(self.gh.prs[3])
+            new["number"], new["head"]["sha"] = 5, pushed
+            self.gh.responses[listing] = self.gh.responses[listing] + [new]
+        said = self.two_to_check(push)[1]
+        self.poll(2)
+        self.assertNotIn(pushed, said[0])
+        self.assertIn(pushed, said[1])
+        self.assertEqual([(b["state"], b["description"]) for sha, b in self.gh.sent if sha == pushed],
+                         [("pending", "waiting for the Rattle validator")])
+
+    def test_a_list_that_cannot_be_read_between_two_checks_changes_neither(self):
+        def spoil():
+            self.gh.responses[policy.ROOT + "/pulls?state=open"] = [{}]
+        second, said = self.two_to_check(spoil)
+        self.poll(2)
+        self.assertEqual(len(said), 2)
+        for sha in (self.head, second):
+            self.assertIn(self.gh.visible[sha]["state"], ("success", "failure"), self.repo.logs)
+        self.assertIn("new heads: status still due (KeyError)", self.repo.logs)
+
+
 if __name__ == "__main__":
     unittest.main()
